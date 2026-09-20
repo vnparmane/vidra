@@ -1,0 +1,22 @@
+[project]
+name = "vidra"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.141.1",
+    "gitingest>=0.3.1",
+    "httpx>=0.28.1",
+    "numpy>=2.5.3",
+    "pillow>=12.3.0",
+    "repo-ser>=0.2.3",
+    "scipy>=1.18.1",
+    "sqlalchemy>=2.0.54",
+    "uvicorn>=0.53.0",
+     "rasterio>=1.4.0",      # GeoTIFF read/validate/COG write
+    "boto3>=1.35.0",        # S3/MinIO client
+    "shapely>=2.0.0",       # geometry handling
+    "geoalchemy2>=0.15.0",  # PostGIS geometry types
+    "psycopg[binary]>=3.2.0",  # PostGIS driver
+]

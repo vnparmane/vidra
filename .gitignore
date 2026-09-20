@@ -1,0 +1,35 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local runtime data and test scratch space
+data/
+data-*/
+data-production/
+backups/
+.test-data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Repository digest artifacts produced by gitingest / repo-ser
+digest.txt
+manifest.xml
+
+# Node / Next.js frontend build output
+earthwatch-web/node_modules/
+earthwatch-web/.next/
+earthwatch-web/out/
+earthwatch-web/next-env.d.ts
+
+# Local tooling
+.pytest_cache/
+.coverage
+htmlcov/

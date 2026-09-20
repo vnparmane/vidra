@@ -1,0 +1,160 @@
+import {request, post, setToken, imageURL, captureAccess} from "./api.js";
+import {escapeHTML, applyRole, guarded} from "./ui.js";
+import {ids} from "./fixture.js";
+
+function assert(condition, message = "Assertion failed") {
+  if (!condition) throw new Error(message);
+}
+
+async function rejects(promise, fragment) {
+  try { await promise; }
+  catch (error) { assert(error.message.includes(fragment), error.message); return error; }
+  throw new Error(`Expected rejection containing ${fragment}`);
+}
+
+Deno.test("API sends in-memory bearer tokens and JSON payloads", async () => {
+  const original = globalThis.fetch;
+  try {
+    setToken(" test-token ");
+    globalThis.fetch = async (path, options) => {
+      assert(path === "/api/scenes");
+      assert(options.headers.Authorization === "Bearer test-token");
+      assert(options.headers["Content-Type"] === "application/json");
+      assert(options.method === "POST");
+      assert(JSON.parse(options.body).scene_id === "scene");
+      return new Response(JSON.stringify({created: true}));
+    };
+    assert((await post("/api/scenes", {scene_id: "scene"})).created);
+  } finally { globalThis.fetch = original; setToken(""); }
+});
+
+Deno.test("Validation errors preserve HTTP status and field detail", async () => {
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({detail: [{loc: ["body", "bbox"], msg: "Invalid bounds"}]}), {status: 422});
+    const error = await rejects(request("/api/scenes"), "body.bbox: Invalid bounds");
+    assert(error.status === 422);
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test("Requests completing after token changes are discarded", async () => {
+  const original = globalThis.fetch;
+  let finish;
+  try {
+    setToken("old-token");
+    globalThis.fetch = () => new Promise((resolve) => { finish = resolve; });
+    const pending = request("/api/events");
+    setToken("new-token");
+    finish(new Response(JSON.stringify({private: true})));
+    await rejects(pending, "Access changed");
+  } finally { globalThis.fetch = original; setToken(""); }
+});
+
+Deno.test("Images completing after logout cannot create visible object URLs", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCreate = URL.createObjectURL;
+  let finish;
+  let created = 0;
+  try {
+    setToken("image-token");
+    globalThis.fetch = () => new Promise((resolve) => { finish = resolve; });
+    URL.createObjectURL = () => { created++; return "blob:private"; };
+    const pending = imageURL("/api/scenes/one/preview");
+    setToken("");
+    finish(new Response(new Uint8Array([1, 2, 3])));
+    await rejects(pending, "Access changed");
+    assert(created === 0);
+  } finally { globalThis.fetch = originalFetch; URL.createObjectURL = originalCreate; }
+});
+
+Deno.test("User-provided strings are escaped before HTML insertion", () => {
+  assert(escapeHTML('<script data-x="a&b">\'') === "&lt;script data-x=&quot;a&amp;b&quot;&gt;&#39;");
+});
+
+Deno.test("Unknown roles cannot enable privileged UI controls", () => {
+  const button = {dataset: {role: "admin"}, disabled: false};
+  applyRole({querySelectorAll: () => [button]}, "unknown");
+  assert(button.disabled, "Unknown role enabled an admin control");
+});
+
+Deno.test("Busy controls stay disabled during a role refresh", async () => {
+  const button = {dataset: {role: "admin"}, disabled: false};
+  let disabledDuringRefresh;
+  await guarded(button, async () => {
+    applyRole({querySelectorAll: () => [button]}, "admin");
+    disabledDuringRefresh = button.disabled;
+  });
+  assert(disabledDuringRefresh, "Role refresh enabled a pending action");
+  assert(!button.disabled);
+});
+
+Deno.test("Finishing a request cannot undo an intervening role downgrade", async () => {
+  const button = {dataset: {role: "admin"}, disabled: false};
+  await guarded(button, async () => applyRole({querySelectorAll: () => [button]}, "viewer"));
+  assert(button.disabled, "Completed action re-enabled an unauthorized control");
+});
+
+Deno.test("Blocked event controls remain disabled after guarded work", async () => {
+  const button = {dataset: {blocked: "true"}, disabled: false};
+  await guarded(button, async () => {});
+  assert(button.disabled, "Completed action enabled a withdrawn event control");
+});
+
+Deno.test("Sign-out clears sensitive views synchronously without waiting for the API", async () => {
+  const originalDocument = globalThis.document;
+  const originalFetch = globalThis.fetch;
+  const originalInterval = globalThis.setInterval;
+  class Element {
+    constructor() {
+      this.dataset = {}; this.listeners = {}; this.value = ""; this.textContent = "";
+      this.innerHTML = ""; this.open = false; this.disabled = false;
+      this.classList = {toggle() {}};
+    }
+    addEventListener(name, listener) { this.listeners[name] = listener; }
+    querySelectorAll() { return []; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+  }
+  const elements = Object.fromEntries(ids.map((identifier) => [identifier, new Element()]));
+  try {
+    setToken("");
+    globalThis.document = {
+      getElementById(name) { assert(name in elements, `Missing static DOM element: ${name}`); return elements[name]; },
+      querySelectorAll() { return []; }, querySelector() { return null; },
+      hidden: false, activeElement: null,
+    };
+    globalThis.setInterval = () => 0;
+    globalThis.fetch = async (path) => path === "/api/capabilities"
+      ? new Response(JSON.stringify({auth_required: true}))
+      : new Response(JSON.stringify({detail: "Login required"}), {status: 401});
+    await import("./app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert(elements["auth-dialog"].open, "Protected application did not request authentication");
+    elements.investigation.innerHTML = "private imagery and event evidence";
+    elements["event-list"].innerHTML = "private event list";
+    elements.map.innerHTML = "private map";
+    elements["site-filter"].innerHTML = '<option value="secret">private site</option>';
+    elements["site-filter"].value = "secret";
+    elements["sign-out"].listeners.click();
+    assert(!elements.investigation.innerHTML.includes("private"), "Evidence still visible after sign-out");
+    assert(!elements["event-list"].innerHTML.includes("private"), "Events still visible after sign-out");
+    assert(!elements.map.innerHTML.includes("private"), "Map still visible after sign-out");
+    assert(!elements["site-filter"].innerHTML.includes("private"), "Site names still visible after sign-out");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    globalThis.document = originalDocument; globalThis.fetch = originalFetch;
+    globalThis.setInterval = originalInterval; setToken("");
+  }
+});
+
+Deno.test("Access changes during file reads cannot submit into another tenant", () => {
+  setToken("tenant-a");
+  const assertAccess = captureAccess();
+  assertAccess();
+  setToken("tenant-b");
+  let rejected = false;
+  try { assertAccess(); } catch (error) { rejected = error.message.includes("Access changed"); }
+  assert(rejected, "Stale local file read crossed tenant boundary");
+  setToken("");
+});

@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --surface-container-lowest: #0b0f14;
+    --surface-container-low: #121820;
+    --surface-container: #18202a;
+    --surface-container-high: #222c38;
+    --surface-container-highest: #2d3846;
+    --on-surface: #f1f5f9;
+    --on-surface-variant: #94a3b8;
+    --outline: #64748b;
+    --primary: #38bdf8;
+    --primary-container: #0369a1;
+    --on-primary: #0f172a;
+    --tertiary: #34d399;
+    --error: #ef4444;
+  }
+}
+
+body {
+  background-color: var(--surface-container-lowest);
+  color: var(--on-surface);
+  font-family: 'Geist', sans-serif;
+}

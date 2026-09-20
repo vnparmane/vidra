@@ -1,0 +1,55 @@
+CREATE TABLE IF NOT EXISTS ew_catalog_scopes (
+ tenant_id text PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_assets (
+ tenant_id text NOT NULL, checksum text NOT NULL CHECK(checksum ~ '^[a-f0-9]{64}$'),
+ storage_uri text NOT NULL, byte_size bigint NOT NULL CHECK(byte_size BETWEEN 1 AND 4194304),
+ PRIMARY KEY(tenant_id,checksum)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_observations (
+ tenant_id text NOT NULL, scene_id text NOT NULL, site_id text NOT NULL,
+ acquired_at timestamptz NOT NULL, sensor text NOT NULL, synthetic boolean NOT NULL,
+ footprint geometry(Polygon,4326) NOT NULL, checksum text NOT NULL,
+ digest text NOT NULL, document jsonb NOT NULL,
+ PRIMARY KEY(tenant_id,scene_id),
+ FOREIGN KEY(tenant_id,checksum) REFERENCES ew_catalog_assets(tenant_id,checksum)
+);
+CREATE INDEX IF NOT EXISTS ew_catalog_observation_geo ON ew_catalog_observations USING gist(footprint);
+CREATE INDEX IF NOT EXISTS ew_catalog_observation_time ON ew_catalog_observations(tenant_id,acquired_at DESC,scene_id);
+CREATE INDEX IF NOT EXISTS ew_catalog_observation_site ON ew_catalog_observations(tenant_id,site_id);
+CREATE TABLE IF NOT EXISTS ew_catalog_investigations (
+ tenant_id text NOT NULL, investigation_id text NOT NULL,
+ request_id text NOT NULL, request_digest text NOT NULL,
+ created_at timestamptz NOT NULL, document jsonb NOT NULL,
+ PRIMARY KEY(tenant_id,investigation_id), UNIQUE(tenant_id,request_id)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_versions (
+ tenant_id text NOT NULL, investigation_id text NOT NULL,
+ revision integer NOT NULL CHECK(revision BETWEEN 1 AND 100), document jsonb NOT NULL,
+ PRIMARY KEY(tenant_id,investigation_id,revision),
+ FOREIGN KEY(tenant_id,investigation_id) REFERENCES ew_catalog_investigations(tenant_id,investigation_id)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_memberships (
+ tenant_id text NOT NULL, investigation_id text NOT NULL, scene_id text NOT NULL,
+ PRIMARY KEY(tenant_id,investigation_id,scene_id),
+ FOREIGN KEY(tenant_id,investigation_id) REFERENCES ew_catalog_investigations(tenant_id,investigation_id),
+ FOREIGN KEY(tenant_id,scene_id) REFERENCES ew_catalog_observations(tenant_id,scene_id)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_outbox (
+ tenant_id text NOT NULL, record_id text NOT NULL, aggregate_id text NOT NULL,
+ event_type text NOT NULL, revision integer NOT NULL, document jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,record_id), UNIQUE(tenant_id,aggregate_id,event_type,revision)
+);
+DO $$
+DECLARE table_name text;
+BEGIN
+ FOREACH table_name IN ARRAY ARRAY['ew_catalog_scopes','ew_catalog_assets','ew_catalog_observations',
+   'ew_catalog_investigations','ew_catalog_versions','ew_catalog_memberships','ew_catalog_outbox']
+ LOOP
+  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
+  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
+  EXECUTE format('DROP POLICY IF EXISTS catalog_tenant ON %I', table_name);
+  EXECUTE format('CREATE POLICY catalog_tenant ON %I USING (tenant_id=current_setting(''earthwatch.tenant'',true)) WITH CHECK (tenant_id=current_setting(''earthwatch.tenant'',true))', table_name);
+ END LOOP;
+END $$;

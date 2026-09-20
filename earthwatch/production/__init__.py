@@ -1,0 +1,1 @@
+"""Opt-in production components; optional services never replace local defaults."""

@@ -1,0 +1,72 @@
+import {request, post, imageURL, download} from "./api.js";
+import {escapeHTML, date, percent, titles, statuses, badge, notify, applyRole, releaseImages, guarded, byId} from "./ui.js";
+
+function chart(scenes) {
+  const start = new Date(scenes[0].acquired_at).getTime();
+  const span = Math.max(1, new Date(scenes.at(-1).acquired_at).getTime() - start);
+  const horizontal = (scene) => 35 + (new Date(scene.acquired_at).getTime() - start) / span * 450;
+  const vertical = (value) => 15 + (1 - value) * 50;
+  let output = "";
+  for (const level of [-1, 0, 1]) output += `<line x1="35" x2="490" y1="${vertical(level)}" y2="${vertical(level)}" stroke="#32454e"/><text x="8" y="${vertical(level) + 4}" fill="#8aa0ad" font-size="9">${level}</text>`;
+  for (const [key, color] of [["ndvi", "#a3efcd"], ["ndbi", "#e8be76"]]) {
+    let points = [];
+    const flush = () => { if (points.length) output += `<polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="2"/>`; points = []; };
+    scenes.forEach((scene) => {
+      if (scene.summary[key] === null) { flush(); return; }
+      points.push(`${horizontal(scene)},${vertical(scene.summary[key])}`);
+      output += `<circle cx="${horizontal(scene)}" cy="${vertical(scene.summary[key])}" r="3" fill="${color}"/>`;
+    });
+    flush();
+  }
+  return output + `<text x="35" y="141" fill="#8aa0ad" font-size="9">${date(scenes[0].acquired_at)}</text><text x="490" y="141" text-anchor="end" fill="#8aa0ad" font-size="9">${date(scenes.at(-1).acquired_at)}</text>`;
+}
+
+async function fillImage(element, path) {
+  const ticket = String(Number(element.dataset.ticket || 0) + 1);
+  element.dataset.ticket = ticket;
+  try {
+    const url = await imageURL(path);
+    if (!element.isConnected || element.dataset.ticket !== ticket) { URL.revokeObjectURL(url); return; }
+    if (element.src.startsWith("blob:")) URL.revokeObjectURL(element.src);
+    element.src = url;
+  } catch (error) { if (element.isConnected && element.dataset.ticket === ticket) notify(error.message, true); }
+}
+
+export function renderInvestigation(container, event, role, onChange) {
+  releaseImages(container);
+  const before = event.scenes.find((scene) => scene.scene_id === event.baseline_scene_ids[0]);
+  const relevant = new Set(event.evidence.map((item) => item.scene_id));
+  const later = event.scenes.filter((scene) => relevant.has(scene.scene_id));
+  container.innerHTML = `<div class="investigation-heading"><div><p class="eyebrow">EVENT INVESTIGATION / ${event.synthetic ? "SYNTHETIC" : "IMPORTED"}</p><h2>${titles[event.event_type]}</h2><p class="muted">${escapeHTML(event.site_name)} · ${escapeHTML(event.event_id.slice(0, 8).toUpperCase())}</p></div><div>${badge(event.status)} <button class="secondary export-event">Export GeoJSON ↓</button></div></div><div class="padded">${event.status === "withdrawn" ? '<p class="warning">Withdrawn event: the retained evidence is historical, not a current detection.</p>' : ''}<div class="evidence-stats"><div><small>FIRST DETECTED</small><strong>${date(event.first_detected)}</strong></div><div><small>LAST SUPPORTING DATE</small><strong>${date(event.last_confirmed)}</strong></div><div><small>PERSISTENCE · NOT CONFIDENCE</small><strong>${percent(event.persistence)} <span class="muted">/ ${event.confirming_dates} dates</span></strong></div><div><small>SUPPORTING SPAN</small><strong>${event.duration_days} days</strong></div></div><div class="section-heading"><h3>Inspect the observations</h3><select class="after-select" aria-label="After observation">${later.map((scene) => `<option value="${escapeHTML(scene.scene_id)}">${date(scene.acquired_at)}</option>`).join("")}</select></div><div class="imagery"><figure><img class="before-image" alt="First baseline observation, NIR-red-green false color"><figcaption>BASELINE · ${date(before?.acquired_at)}<small>First of two baseline observations</small></figcaption></figure><figure><img class="after-image" alt="Selected later observation, NIR-red-green false color"><figcaption>AFTER<small>NIR–red–green false color</small></figcaption></figure><figure><img class="mask-image" alt="Experimental spectral change mask in green"><figcaption>CHANGE MASK<small>Green = threshold exceeded; dark = invalid</small></figcaption></figure></div><div class="timeline">${event.scenes.map((scene) => { const outcome = event.evidence.find((item) => item.scene_id === scene.scene_id)?.outcome || (event.baseline_scene_ids.includes(scene.scene_id) ? "baseline" : "not evaluated"); return `<div class="time-point ${escapeHTML(outcome)}">${date(scene.acquired_at)}<small>${escapeHTML(outcome)} · ${percent(scene.summary.usable_fraction)} usable</small></div>`; }).join("")}</div><div class="activity-grid"><section class="inner-panel"><h3>Spectral timeline / area mean</h3><svg viewBox="0 0 520 150" role="img" aria-label="NDVI and NDBI observation timeline">${chart(event.scenes)}</svg><p class="muted"><span class="mint">— NDVI</span> <span class="amber">— NDBI</span> · Invalid pixels excluded; not seasonally adjusted</p></section><section class="inner-panel"><h3>Human review <span class="muted">/ machine: ${statuses[event.machine_status]}</span></h3>${event.review ? `<p class="warning">${event.review_stale ? "Previous review is stale; new evidence needs review." : `Latest: ${escapeHTML(event.review.decision)} by ${escapeHTML(event.review.reviewer)}`}<br>${escapeHTML(event.review.note)}</p>` : '<p class="muted">Record your interpretation against this exact evidence revision.</p>'}<form class="review-form"><label>Reviewer<input name="reviewer" required maxlength="80" placeholder="Researcher name"></label><label>Evidence note<textarea name="note" required minlength="3" maxlength="2000" placeholder="What do these observations support?"></textarea></label><div class="review-buttons"><button class="primary" name="decision" value="accept" data-role="analyst">Accept</button><button class="secondary" name="decision" value="reject" data-role="analyst">Reject</button><button class="quiet" name="decision" value="needs_review" data-role="analyst">Needs review</button></div></form></section></div><div class="table-wrap evidence-table"><table><thead><tr><th>Observation</th><th>Acquired UTC</th><th>Joint usable</th><th>Spatial overlap</th><th>Changed pixels</th><th>Outcome</th></tr></thead><tbody>${event.evidence.map((item) => `<tr><td>${escapeHTML(item.scene_id)}</td><td>${date(item.timestamp)}</td><td>${percent(item.usable_fraction)}</td><td>${percent(item.spatial_overlap)}</td><td>${item.changed_pixels}</td><td>${escapeHTML(item.outcome)}</td></tr>`).join("")}</tbody></table></div><div class="section-heading"><h3>Provenance & audit</h3><div><button class="secondary show-history">Revision history</button> <button class="secondary export-graph">Export evidence graph</button></div></div><div class="history-list"></div><p class="muted">Geometry is a bounding envelope, not a surveyed or precisely segmented polygon. One event per type per site.</p></div>`;
+  applyRole(container, role);
+  if (event.status === "withdrawn") container.querySelectorAll(".review-form button").forEach((button) => { button.dataset.blocked = "true"; button.disabled = true; });
+  if (before) fillImage(container.querySelector(".before-image"), `/api/scenes/${encodeURIComponent(before.scene_id)}/preview`);
+  const selector = container.querySelector(".after-select");
+  selector.value = later.at(-1)?.scene_id || "";
+  const updateImages = () => {
+    if (!selector.value) return;
+    const prefix = `/api/scenes/${encodeURIComponent(selector.value)}/preview`;
+    fillImage(container.querySelector(".after-image"), prefix);
+    fillImage(container.querySelector(".mask-image"), `${prefix}?product=change&kind=${event.event_type}`);
+  };
+  selector.addEventListener("change", updateImages); updateImages();
+  container.querySelector(".export-event").addEventListener("click", (action) => guarded(action.currentTarget, () => download(`/api/events/${event.event_id}/export`, `event-${event.event_id}.geojson`)));
+  container.querySelector(".export-graph").addEventListener("click", (action) => guarded(action.currentTarget, () => download(`/api/events/${event.event_id}/graph`, `graph-${event.event_id}.json`)));
+  container.querySelector(".review-form").addEventListener("submit", (submission) => {
+    submission.preventDefault(); const form = new FormData(submission.target); const button = submission.submitter;
+    if (!button) return;
+    guarded(button, async () => {
+      await post(`/api/events/${event.event_id}/reviews`, {reviewer:form.get("reviewer"), note:form.get("note"), decision:button.value, revision:event.revision});
+      notify("Review recorded with this evidence revision."); await onChange();
+    });
+  });
+  container.querySelector(".show-history").addEventListener("click", (action) => guarded(action.currentTarget, async () => {
+    const rows = await request(`/api/events/${event.event_id}/history`);
+    const list = container.querySelector(".history-list");
+    list.innerHTML = rows.map((row) => `<button class="history-row" data-version="${row.version_id}"><span>${date(row.created_at)} · ${escapeHTML(row.reason)}</span>${badge(row.status)}<code>${escapeHTML(row.snapshot_hash.slice(0, 10))}</code></button>`).join("") || '<p class="muted">No archived revisions yet. Reanalyze legacy catalogs to record a first snapshot.</p>';
+    list.querySelectorAll("[data-version]").forEach((button) => button.addEventListener("click", () => guarded(button, async () => {
+      const snapshot = await request(`/api/events/${event.event_id}/history/${button.dataset.version}`);
+      byId("snapshot-content").textContent = JSON.stringify(snapshot, null, 2); byId("snapshot-dialog").showModal();
+    })));
+  }));
+}

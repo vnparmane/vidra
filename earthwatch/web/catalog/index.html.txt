@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Earthwatch / Stored observations</title><link rel="stylesheet" href="/catalog-assets/style.css"><script type="module" src="/catalog-assets/app.js"></script></head>
+<body>
+<a href="#main">Skip to catalog</a>
+<header><h1>Stored observations</h1><nav aria-label="Workspaces"><a href="/">Research / ingestion</a><a href="/analyst">Synthetic analyst shell</a></nav></header>
+<p class="notice" role="note">Persistent prepared-grid catalog · active storage is shown after connecting. Not semantic search or production change analysis. Synthetic records are excluded by default. Source labels are not independent verification.</p>
+<form id="access-form"><label>Access key <input id="token" type="password" autocomplete="off"></label><button type="submit">Connect</button><button id="sign-out" type="button">Clear access</button><span id="identity">Not connected</span></form>
+<p id="status" role="status" aria-live="polite"></p>
+<main id="main">
+<section aria-labelledby="search-heading"><h2 id="search-heading">Find observations</h2>
+<form id="search-form" class="filters">
+<label>WGS84 bbox: west, south, east, north<input id="bbox" placeholder="72, 23, 72.1, 23.1"></label>
+<label>Exact sensor<input id="sensor" maxlength="80"></label>
+<label>From date (UTC, inclusive)<input id="start" type="date"></label><label>To date (UTC, exclusive)<input id="end" type="date"></label>
+<label>Data label<select id="synthetic"><option value="false">Exclude synthetic</option><option value="true">Synthetic only</option><option value="all">All stored observations</option></select></label>
+<button id="search" type="submit" disabled>Search catalog</button>
+</form><p id="results-count"></p><div id="results"></div><div class="actions"><button id="previous" disabled>Previous results</button><button id="next" disabled>Next results</button></div>
+</section>
+<section aria-labelledby="inspect-heading"><h2 id="inspect-heading">Observation evidence</h2><p>False color: NIR / red / green. Preview reads check the recorded checksum where available.</p><img id="preview" alt="Stored observation false-color preview" hidden><pre id="observation">Select Inspect on a result to see its metadata and source statement.</pre></section>
+<section aria-labelledby="save-heading"><h2 id="save-heading">Save an investigation</h2><p id="selection-count">0 observations selected</p>
+<form id="save-form"><label>Title<input id="title" maxlength="160" required></label><label>Notes<textarea id="notes" maxlength="4000"></textarea></label><button id="save" type="submit" disabled>Save selected observations</button></form>
+<p id="current">No saved investigation open</p><div id="pinned" aria-label="Pinned observations"></div><div class="actions"><button id="edit" disabled>Save title / notes revision</button><button id="history" disabled>Show history</button><button id="export" disabled>Export displayed revision</button></div><pre id="details"></pre>
+</section>
+<section aria-labelledby="saved-heading"><h2 id="saved-heading">Saved investigations</h2><button id="refresh" disabled>Refresh saved list</button><div id="saved"></div><div class="actions"><button id="saved-previous" disabled>Previous saved</button><button id="saved-next" disabled>Next saved</button></div></section>
+<section aria-labelledby="evidence-heading"><h2 id="evidence-heading">New evidence for this investigation</h2>
+<p>Check compatible pinned series for later acquisitions or backfills. Saved search filters are not replayed. Accepting selected observations creates a revision, preserves previous runs and reviews, and does not automatically queue analysis.</p>
+<button id="evidence-check" disabled>Check for new evidence</button><p id="evidence-status" role="status"></p><div id="evidence-candidates"></div>
+<label>Reason for adding evidence<textarea id="evidence-note" maxlength="2000"></textarea></label><button id="evidence-accept" disabled>Append selected evidence</button><button id="evidence-analyze" disabled>Append and queue analysis</button>
+<p>The combined action commits the revision and job together. Analysis still runs in the operator worker; no result is fabricated here.</p><p id="evidence-receipt" role="status"></p>
+</section>
+<section aria-labelledby="analysis-heading"><h2 id="analysis-heading">Experimental snapshot analysis</h2>
+<p>Open a saved investigation, then queue its displayed revision. An operator runs the analysis worker; use Refresh runs to poll. Only prepared-grid spectral signals are supported. No calibrated probability, independently measured registration, or automatic operational event is produced.</p>
+<div class="actions"><button id="analyze" disabled>Queue displayed revision</button><button id="runs-refresh" disabled>Refresh runs</button></div><div id="runs"></div>
+<p id="run-status" role="status"></p><pre id="run-details"></pre><div id="run-artifacts"></div>
+<label>Review rationale<textarea id="review-note" maxlength="2000"></textarea></label>
+<div class="actions"><button id="review-confirm" disabled>Confirm hypothesis</button><button id="review-reject" disabled>Reject hypothesis</button><button id="review-uncertain" disabled>Uncertain</button><button id="run-history" disabled>Run history</button><button id="run-export" disabled>Export pinned run / review</button></div>
+</section>
+</main>
+<footer>Observation snapshots and metadata references only. New arrivals do not silently change a saved selection.</footer>
+</body></html>

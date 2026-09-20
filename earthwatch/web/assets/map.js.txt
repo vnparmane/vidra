@@ -1,0 +1,43 @@
+import {escapeHTML} from "./ui.js";
+
+export function renderMap(map, sites, events, selectedId, onSelect, focused = false) {
+  const selected = events.find((event) => event.event_id === selectedId);
+  if (focused && selected) sites = sites.filter((site) => site.site_id === selected.site_id);
+  let output = '<rect width="900" height="430" fill="#102329"/>';
+  if (!sites.length) {
+    for (let position = 0; position < 900; position += 60) output += `<path d="M${position} 0 V430" stroke="#213c42"/>`;
+    output += '<circle cx="450" cy="190" r="45" fill="none" stroke="#52896e" stroke-dasharray="4 6"/><text x="450" y="202" text-anchor="middle" font-size="32" fill="#a8edcb">⌖</text><text x="450" y="278" text-anchor="middle" font-size="14" fill="#9ab7bf">Add an area to begin monitoring</text>';
+    map.innerHTML = output; return;
+  }
+  const west = Math.min(...sites.map((site) => site.bbox[0]));
+  const south = Math.min(...sites.map((site) => site.bbox[1]));
+  const east = Math.max(...sites.map((site) => site.bbox[2]));
+  const north = Math.max(...sites.map((site) => site.bbox[3]));
+  const scale = Math.min(710 / (east - west), 280 / (north - south));
+  const center = [(west + east) / 2, (south + north) / 2];
+  const rect = (bbox) => ({left:450 + (bbox[0] - center[0]) * scale, top:210 - (bbox[3] - center[1]) * scale, width:(bbox[2] - bbox[0]) * scale, height:(bbox[3] - bbox[1]) * scale});
+  for (let index = 0; index <= 8; index++) {
+    const position = index * 112.5;
+    output += `<line x1="${position}" x2="${position}" y1="0" y2="430" stroke="#244047"/><text x="${position + 5}" y="20" font-size="9" fill="#688991">${(center[0] + (position - 450) / scale).toFixed(3)}°</text>`;
+  }
+  for (let index = 1; index < 6; index++) {
+    const position = index * 75;
+    output += `<line x1="0" x2="900" y1="${position}" y2="${position}" stroke="#244047"/><text x="7" y="${position - 5}" font-size="9" fill="#688991">${(center[1] - (position - 210) / scale).toFixed(3)}°</text>`;
+  }
+  sites.forEach((site) => {
+    const bounds = rect(site.bbox);
+    const active = selected?.site_id === site.site_id;
+    output += `<g class="map-site" tabindex="0" role="button" data-site="${escapeHTML(site.site_id)}" aria-label="Inspect ${escapeHTML(site.name)}"><rect x="${bounds.left}" y="${bounds.top}" width="${bounds.width}" height="${bounds.height}" fill="${active ? "#31573f" : "#234245"}" stroke="${active ? "#c0f2d7" : "#6baf98"}" stroke-width="2"/><text x="${bounds.left}" y="${bounds.top - 10}" fill="#d5e7df" font-size="11">${escapeHTML(site.name.replace(" · synthetic", ""))}</text>`;
+    events.filter((event) => event.site_id === site.site_id && event.status !== "withdrawn").forEach((event) => {
+      const box = rect(event.bbox);
+      output += `<rect x="${box.left}" y="${box.top}" width="${box.width}" height="${box.height}" fill="#97edbd35" stroke="#c0f2d7" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+    });
+    output += '</g>';
+  });
+  map.innerHTML = output;
+  map.querySelectorAll("[data-site]").forEach((element) => {
+    const choose = () => onSelect(element.dataset.site);
+    element.addEventListener("click", choose);
+    element.addEventListener("keydown", (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); choose(); } });
+  });
+}

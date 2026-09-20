@@ -1,0 +1,210 @@
+import {AnalystClient, pairIsOrdered} from "./api.js";
+import {StudyMap} from "./map.js";
+import {escapeHTML, date, empty, loading, resultCards, investigation, lineage, history} from "./views.js";
+
+const byId = (name) => document.getElementById(name);
+const client = new AnalystClient();
+const state = {metadata: null, result: null, selected: null, detail: null, role: "viewer", reference: null, bbox: null, offset: 0, tab: "compare", searchId: 0, detailId: 0, pairId: 0, metadataId: 0};
+const map = new StudyMap(byId("map"), (eventId) => selectEvent(eventId));
+let toastTimer;
+function notify(message, error = false) { clearTimeout(toastTimer); byId("toast").textContent = message; byId("toast").classList.toggle("error", error); byId("toast").hidden = false; toastTimer = setTimeout(() => { byId("toast").hidden = true; }, 7000); }
+function release(root) { root.querySelectorAll("img").forEach((image) => { if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src); image.removeAttribute("src"); }); }
+function clearWorkspace() {
+  client.reset(); state.metadataId++; state.searchId++; state.detailId++; state.pairId++;
+  state.metadata = null; state.result = null; state.selected = null; state.detail = null; state.role = "viewer"; state.reference = null; state.bbox = null; state.offset = 0;
+  release(byId("results")); release(byId("investigation")); map.clear();
+  byId("results").innerHTML = empty("Workspace access cleared", "Connect to open the mock archive.");
+  byId("investigation").innerHTML = empty("Select a result to investigate", "No protected evidence is displayed.");
+  for (const name of ["archive-count", "result-total", "pagination-label", "arrival-result", "query-notice"]) byId(name).textContent = "";
+  byId("area-filter").innerHTML = '<option value="">All study areas</option>'; byId("sensor-filter").innerHTML = '<option value="">All sensors</option>';
+  for (const name of ["search-query", "date-start", "date-end", "review-filter"]) byId(name).value = "";
+  byId("active-constraint").hidden = true; byId("toast").hidden = true; byId("toast").textContent = "";
+  byId("connection-text").textContent = "Access cleared"; byId("connection-dot").classList.remove("ready");
+  byId("previous-page").disabled = true; byId("next-page").disabled = true;
+  if (byId("arrival-dialog").open) byId("arrival-dialog").close();
+}
+function fail(error) {
+  if (error.quiet) return;
+  if (error.status === 401) { clearWorkspace(); byId("access-status").textContent = "A valid workspace token is required."; if (!byId("access-dialog").open) byId("access-dialog").showModal(); }
+  else notify(error.message, true);
+}
+async function loadImage(element, path, channel, current = () => true) {
+  if (!element) return;
+  try {
+    const blob = await client.image(path, channel);
+    if (!element.isConnected || !current()) return;
+    if (element.src.startsWith("blob:")) URL.revokeObjectURL(element.src);
+    element.src = URL.createObjectURL(blob);
+    element.parentElement.querySelector(".image-error")?.remove();
+  } catch (error) {
+    if (error.quiet || !element.isConnected || !current()) return;
+    if (error.status === 401) { fail(error); return; }
+    const label = document.createElement("span"); label.className = "image-error"; label.textContent = "Fixture image unavailable. Retry the request.";
+    element.parentElement.querySelector(".image-error")?.remove(); element.parentElement.append(label);
+  }
+}
+function filters() {
+  const body = {offset: state.offset, limit: 4};
+  for (const [name, key] of [["search-query", "query"], ["area-filter", "area_id"], ["sensor-filter", "sensor"], ["review-filter", "review_status"]]) {
+    const value = byId(name).value.trim(); if (value) body[key] = value;
+  }
+  if (byId("date-start").value) body.start = `${byId("date-start").value}T00:00:00Z`;
+  if (byId("date-end").value) body.end = `${byId("date-end").value}T00:00:00Z`;
+  if (state.reference) { body.reference_tile_id = state.reference; delete body.query; }
+  if (state.bbox) body.bbox = state.bbox;
+  return body;
+}
+function drawResults() {
+  release(byId("results"));
+  if (!state.result) return;
+  byId("results").innerHTML = resultCards(state.result, state.selected);
+  byId("result-total").textContent = String(state.result.total);
+  byId("pagination-label").textContent = state.result.total ? `${state.result.offset + 1}–${state.result.offset + state.result.items.length} of ${state.result.total} investigations` : "No matches";
+  byId("previous-page").disabled = state.offset <= 0;
+  byId("next-page").disabled = state.offset + state.result.limit >= state.result.total;
+  byId("results").querySelectorAll("[data-event]").forEach((button) => button.addEventListener("click", () => selectEvent(button.dataset.event)));
+  byId("results").querySelectorAll("[data-preview]").forEach((image, index) => loadImage(image, image.dataset.preview, `thumbnail-${index}`));
+  map.setEvents(state.result.items.map((hit) => hit.event), state.selected);
+}
+async function search({preserve = false} = {}) {
+  const ticket = ++state.searchId;
+  byId("query-notice").classList.remove("error"); byId("query-notice").textContent = "Searching the fixture archive…";
+  try {
+    const result = await client.post("/api/analyst/search", filters(), "search");
+    if (ticket !== state.searchId) return false;
+    state.result = result;
+    if (!result.items.some((hit) => hit.event.event_id === state.selected)) state.selected = result.items[0]?.event.event_id || null;
+    byId("query-notice").textContent = state.reference ? "Reference-image demonstration · illustrative order only, not embedding similarity." : "Fixture tag matching + acquisition filters. Investigation panels show full history; no semantic model ran.";
+    byId("active-constraint").hidden = !state.reference && !state.bbox;
+    byId("active-constraint").textContent = [state.reference ? "Reference tile selected" : "", state.bbox ? "Map extent applied" : ""].filter(Boolean).join(" · ");
+    drawResults();
+    if (state.selected) await selectEvent(state.selected, preserve);
+    else { state.detailId++; state.pairId++; state.detail = null; release(byId("investigation")); byId("investigation").innerHTML = empty("No investigation selected", "Widen your filters to explore the mock archive."); }
+    return true;
+  } catch (error) {
+    if (ticket !== state.searchId || error.quiet) return false;
+    state.result = null; state.selected = null; state.detail = null; state.detailId++; state.pairId++;
+    release(byId("results")); release(byId("investigation")); map.setEvents([], null);
+    byId("results").innerHTML = empty("Search unavailable", error.message, true);
+    byId("results").querySelector("[data-retry]")?.addEventListener("click", () => search());
+    byId("investigation").innerHTML = empty("Results unavailable", "Previous evidence is hidden until this query succeeds.");
+    byId("result-total").textContent = "—"; byId("pagination-label").textContent = "—";
+    byId("query-notice").textContent = error.message; byId("query-notice").classList.add("error"); fail(error); return false;
+  }
+}
+async function refresh() {
+  const ticket = ++state.metadataId;
+  try {
+    const metadata = await client.get("/api/analyst/workspace", "metadata");
+    if (ticket !== state.metadataId) return false;
+    if (metadata.data_mode !== "mock") throw new Error("This preview only renders explicitly labeled mock workspaces.");
+    state.metadata = metadata; state.role = metadata.role;
+    const area = byId("area-filter").value, sensor = byId("sensor-filter").value;
+    byId("area-filter").innerHTML = '<option value="">All study areas</option>' + metadata.areas.map((item) => `<option value="${escapeHTML(item.area_id)}">${escapeHTML(item.name)}</option>`).join("");
+    byId("sensor-filter").innerHTML = '<option value="">All sensors</option>' + metadata.sensors.map((item) => `<option>${escapeHTML(item)}</option>`).join("");
+    byId("area-filter").value = area; byId("sensor-filter").value = sensor;
+    byId("archive-count").textContent = `${metadata.scene_count} synthetic observations · ${metadata.event_count} study areas`;
+    byId("connection-text").textContent = `Local mock · ${metadata.role}`; byId("connection-dot").classList.add("ready");
+    return await search({preserve: true});
+  } catch (error) { if (ticket === state.metadataId) { byId("connection-text").textContent = "Connection unavailable"; byId("connection-dot").classList.remove("ready"); fail(error); } return false; }
+}
+async function selectEvent(eventId, preserve = false) {
+  const ticket = ++state.detailId; state.pairId++;
+  if (!preserve || state.detail?.event.event_id !== eventId) state.tab = "compare";
+  state.selected = eventId; state.detail = null;
+  drawResults(); release(byId("investigation")); byId("investigation").innerHTML = loading("Opening the evidence trail");
+  try {
+    const detail = await client.get(`/api/analyst/events/${encodeURIComponent(eventId)}`, "investigation");
+    if (ticket !== state.detailId) return;
+    state.detail = detail; byId("investigation").innerHTML = investigation(detail, state.role, state.tab);
+    bindInvestigation(); updatePair(); if (["lineage", "history"].includes(state.tab)) loadTab(state.tab);
+  } catch (error) {
+    if (ticket !== state.detailId || error.quiet) return;
+    state.detail = null; byId("investigation").innerHTML = empty("Evidence unavailable", error.message, true);
+    byId("investigation").querySelector("[data-retry]")?.addEventListener("click", () => selectEvent(eventId)); fail(error);
+  }
+}
+function updatePair() {
+  if (!state.detail) return;
+  const before = byId("before-scene").value, after = byId("after-scene").value;
+  const ticket = ++state.pairId;
+  release(byId("comparison-images"));
+  if (!pairIsOrdered(state.detail.observations, before, after)) { byId("pair-quality").textContent = "Choose a before date strictly earlier than the after date."; return; }
+  const first = state.detail.observations.find((item) => item.scene.scene_id === before);
+  const second = state.detail.observations.find((item) => item.scene.scene_id === after);
+  const product = byId("change-overlay").checked ? "change" : "natural";
+  loadImage(byId("before-image"), first.scene.preview_path, "before-image", () => ticket === state.pairId);
+  loadImage(byId("after-image"), second.scene.preview_path + `?product=${product}`, "after-image", () => ticket === state.pairId);
+  byId("pair-quality").textContent = second.support === "unknown" || first.support === "unknown" ? "Cloud-obscured selection: cannot establish change." : `After: ${second.support} · fixture quality only`;
+  byId("investigation").querySelectorAll("[data-observation]").forEach((button) => button.classList.toggle("selected", button.dataset.observation === after));
+}
+async function loadTab(name) {
+  state.tab = name;
+  byId("investigation").querySelectorAll("[data-tab]").forEach((button) => { button.classList.toggle("active", button.dataset.tab === name); button.setAttribute("aria-selected", String(button.dataset.tab === name)); button.tabIndex = button.dataset.tab === name ? 0 : -1; });
+  for (const tab of ["compare", "evidence", "lineage", "history"]) byId(`panel-${tab}`).hidden = tab !== name;
+  if (!["lineage", "history"].includes(name)) return;
+  const ticket = state.detailId, eventId = state.detail.event.event_id;
+  const panel = byId(`panel-${name}`); panel.innerHTML = loading(name === "lineage" ? "Tracing provenance" : "Loading history");
+  try {
+    const result = await client.get(`/api/analyst/events/${encodeURIComponent(eventId)}/${name === "lineage" ? "provenance" : "history"}`, `tab-${name}`);
+    if (ticket !== state.detailId || !panel.isConnected) return;
+    panel.innerHTML = name === "lineage" ? lineage(result) : history(result);
+  } catch (error) { if (ticket !== state.detailId || error.quiet) return; panel.innerHTML = empty("Details unavailable", error.message, true); panel.querySelector("[data-retry]")?.addEventListener("click", () => loadTab(name)); fail(error); }
+}
+async function action(buttons, callback) {
+  const epoch = client.epoch;
+  buttons.forEach((button) => { button.disabled = true; });
+  try { await callback(); }
+  catch (error) { fail(error); }
+  finally { if (epoch === client.epoch) buttons.forEach((button) => { if (button.isConnected) button.disabled = false; }); }
+}
+function bindInvestigation() {
+  const container = byId("investigation");
+  container.querySelectorAll("[data-tab]").forEach((button) => {
+    button.addEventListener("click", () => loadTab(button.dataset.tab));
+    button.addEventListener("keydown", (event) => { const names = ["compare", "evidence", "lineage", "history"]; let index = names.indexOf(button.dataset.tab); if (event.key === "ArrowRight") index = (index + 1) % 4; else if (event.key === "ArrowLeft") index = (index + 3) % 4; else return; event.preventDefault(); loadTab(names[index]); byId(`tab-${names[index]}`).focus(); });
+  });
+  for (const name of ["before-scene", "after-scene", "change-overlay"]) byId(name).addEventListener("change", updatePair);
+  byId("swipe-range").addEventListener("input", (event) => byId("comparison-images").style.setProperty("--split", `${event.target.value}%`));
+  container.querySelectorAll("[data-compare]").forEach((button) => button.addEventListener("click", () => { const swipe = button.dataset.compare === "swipe"; byId("comparison-images").classList.toggle("swipe", swipe); byId("swipe-range").hidden = !swipe; container.querySelectorAll("[data-compare]").forEach((item) => item.classList.toggle("active", item === button)); }));
+  container.querySelectorAll("[data-observation]").forEach((button) => button.addEventListener("click", () => { const index = state.detail.observations.findIndex((item) => item.scene.scene_id === button.dataset.observation); if (index === 0) { byId("before-scene").value = button.dataset.observation; } else { byId("after-scene").value = button.dataset.observation; if (!pairIsOrdered(state.detail.observations, byId("before-scene").value, byId("after-scene").value)) byId("before-scene").value = state.detail.observations[0].scene.scene_id; } updatePair(); }));
+  byId("find-similar").addEventListener("click", () => { state.reference = state.detail.observations.find((item) => item.scene.scene_id === byId("after-scene").value)?.scene.tile_id || state.detail.event.reference_tile_id; state.offset = 0; byId("search-query").value = ""; search(); });
+  byId("export-evidence").addEventListener("click", (event) => action([event.currentTarget], async () => {
+    const eventId = state.detail.event.event_id;
+    const exported = await client.get(`/api/analyst/events/${encodeURIComponent(eventId)}/export`);
+    const blob = new Blob([JSON.stringify(exported, null, 2)], {type: "application/json"}); const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `synthetic-evidence-${eventId}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }));
+  container.querySelectorAll("[data-review]").forEach((button) => button.addEventListener("click", () => {
+    if (!["analyst", "admin"].includes(state.role)) return;
+    const note = byId("review-note").value.trim(); if (note.length < 3) { notify("Add a short explanation before recording a review.", true); byId("review-note").focus(); return; }
+    const eventId = state.detail.event.event_id, revision = state.detail.event.evidence_revision;
+    action([...container.querySelectorAll("[data-review]")], async () => {
+      try { await client.post(`/api/analyst/events/${encodeURIComponent(eventId)}/reviews`, {decision: button.dataset.review, note, evidence_revision: revision}); }
+      catch (error) { if (error.status === 409 && state.selected === eventId) await selectEvent(eventId, true); throw error; }
+      notify("Review recorded in the mock session. No real event was modified."); await search({preserve: true});
+    });
+  }));
+  byId("simulate-arrival").addEventListener("click", (event) => {
+    if (state.role !== "admin") return;
+    const eventId = state.detail.event.event_id;
+    action([event.currentTarget], async () => { const result = await client.post(`/api/analyst/events/${encodeURIComponent(eventId)}/simulate-arrival`, {}); byId("arrival-result").textContent = JSON.stringify(result, null, 2); byId("arrival-dialog").showModal(); await refresh(); });
+  });
+}
+byId("search-form").addEventListener("submit", (event) => { event.preventDefault(); state.reference = null; state.offset = 0; search(); });
+for (const name of ["area-filter", "sensor-filter", "date-start", "date-end", "review-filter"]) byId(name).addEventListener("change", () => { state.offset = 0; search(); });
+byId("reset-search").addEventListener("click", () => { for (const name of ["search-query", "area-filter", "sensor-filter", "date-start", "date-end", "review-filter"]) byId(name).value = ""; state.reference = null; state.bbox = null; state.offset = 0; map.frame(); search(); });
+document.querySelectorAll("[data-query]").forEach((button) => button.addEventListener("click", () => { byId("search-query").value = button.dataset.query; state.reference = null; state.offset = 0; search(); }));
+byId("previous-page").addEventListener("click", () => { state.offset = Math.max(0, state.offset - 4); search(); });
+byId("next-page").addEventListener("click", () => { state.offset += 4; search(); });
+byId("zoom-in").addEventListener("click", () => map.zoom(.75)); byId("zoom-out").addEventListener("click", () => map.zoom(1.33)); byId("frame-map").addEventListener("click", () => map.frame());
+byId("search-extent").addEventListener("click", () => { state.bbox = map.bounds(); state.offset = 0; search(); });
+byId("refresh").addEventListener("click", () => refresh());
+byId("nav-review").addEventListener("click", () => { byId("review-filter").value = "pending"; state.offset = 0; byId("results-heading").textContent = "Review queue"; byId("nav-review").classList.add("active"); byId("nav-explore").classList.remove("active"); search(); });
+byId("nav-explore").addEventListener("click", () => { byId("review-filter").value = ""; state.offset = 0; byId("results-heading").textContent = "Investigations"; byId("nav-explore").classList.add("active"); byId("nav-review").classList.remove("active"); search(); });
+byId("access-open").addEventListener("click", () => byId("access-dialog").showModal());
+document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => byId(button.dataset.close).close()));
+byId("access-form").addEventListener("submit", async (event) => { event.preventDefault(); const token = byId("access-token").value; byId("access-token").value = ""; clearWorkspace(); client.setToken(token); const epoch = client.epoch; const connected = await refresh(); if (epoch !== client.epoch) return; byId("access-status").textContent = connected ? `Connected as ${state.role}.` : "Connection failed. Check your workspace token."; if (connected) byId("access-dialog").close(); });
+byId("sign-out").addEventListener("click", () => { clearWorkspace(); client.setToken(""); byId("access-status").textContent = "Token cleared. Reconnect to open the archive."; });
+window.addEventListener("pagehide", () => { client.reset(); release(byId("results")); release(byId("investigation")); clearTimeout(toastTimer); });
+map.draw(); refresh();

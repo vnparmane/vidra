@@ -1,0 +1,443 @@
+export function filtersFrom(values) {
+  const filters = {synthetic: values.synthetic === "all" ? null : values.synthetic === "true", limit: 20, offset: 0};
+  if (values.bbox.trim()) {
+    const parts = values.bbox.split(",").map(part => part.trim());
+    const coordinates = parts.map(Number);
+    const [west, south, east, north] = coordinates;
+    if (parts.length !== 4 || parts.some(part => !part) || coordinates.some(value => !Number.isFinite(value)) ||
+        west < -180 || east > 180 || south < -90 || north > 90 || east - west < 1e-8 || north - south < 1e-8) {
+      throw new Error("Enter a non-antimeridian WGS84 bbox: west, south, east, north.");
+    }
+    filters.bbox = coordinates;
+  }
+  if (values.sensor.trim()) filters.sensor = values.sensor.trim();
+  for (const name of ["start", "end"]) {
+    if (values[name]) {
+      const date = new Date(values[name] + "T00:00:00Z");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(values[name]) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== values[name]) {
+        throw new Error("Enter a valid UTC date.");
+      }
+      filters[name] = date.toISOString();
+    }
+  }
+  if (filters.start && filters.end && filters.start >= filters.end) throw new Error("End must be after start; end is exclusive.");
+  return filters;
+}
+
+export class CatalogWorkspace {
+  constructor(document, fetcher = globalThis.fetch) {
+    this.document = document;
+    this.fetcher = fetcher;
+    this.token = "";
+    this.epoch = 0;
+    this.controller = new AbortController();
+    this.selection = new Set();
+    this.filters = {synthetic: false, limit: 20, offset: 0};
+    this.total = 0;
+    this.savedOffset = 0;
+    this.savedTotal = 0;
+    this.role = null;
+    this.active = null;
+    this.busy = false;
+    this.imageURL = null;
+    this.pendingSave = null;
+    this.activeRun = null;
+    this.evidencePreview = null;
+    this.evidenceSelection = new Set();
+    this.pendingRefresh = null;
+  }
+
+  element(identifier) { return this.document.getElementById(identifier); }
+  text(identifier, value) { this.element(identifier).textContent = value; }
+
+  controls() {
+    const writable = ["analyst", "admin"].includes(this.role);
+    for (const identifier of ["search", "refresh"]) this.element(identifier).disabled = this.busy || !this.role;
+    this.element("save").disabled = this.busy || !writable || !this.selection.size;
+    this.element("edit").disabled = this.busy || !writable || !this.active;
+    for (const identifier of ["history", "export"]) this.element(identifier).disabled = this.busy || !this.active;
+    this.element("analyze").disabled = this.busy || !writable || !this.active;
+    this.element("runs-refresh").disabled = this.busy || !this.active;
+    for (const identifier of ["review-confirm", "review-reject", "review-uncertain"]) {
+      this.element(identifier).disabled = this.busy || !writable || this.activeRun?.state !== "complete";
+    }
+    this.element("run-history").disabled = this.busy || !this.activeRun;
+    this.element("run-export").disabled = this.busy || this.activeRun?.state !== "complete";
+    this.element("evidence-check").disabled = this.busy || !this.active;
+    this.element("evidence-accept").disabled = this.busy || !writable || !this.evidencePreview || !this.evidenceSelection.size;
+    this.element("evidence-analyze").disabled = this.element("evidence-accept").disabled;
+    this.element("previous").disabled = this.busy || !this.role || this.filters.offset === 0;
+    this.element("next").disabled = this.busy || !this.role || this.filters.offset + this.filters.limit >= this.total;
+    this.element("saved-previous").disabled = this.busy || !this.role || this.savedOffset === 0;
+    this.element("saved-next").disabled = this.busy || !this.role || this.savedOffset + 20 >= this.savedTotal;
+    this.text("selection-count", `${this.selection.size} observations selected`);
+  }
+
+  clear() {
+    this.epoch += 1;
+    this.controller.abort();
+    this.controller = new AbortController();
+    this.token = "";
+    this.role = null;
+    this.busy = false;
+    this.active = null;
+    this.clearEvidence();
+    this.clearRun();
+    this.pendingSave = null;
+    this.selection.clear();
+    this.total = this.savedOffset = this.savedTotal = 0;
+    this.filters = {synthetic: false, limit: 20, offset: 0};
+    for (const identifier of ["results", "saved", "pinned"]) this.element(identifier).replaceChildren();
+    for (const identifier of ["observation", "details", "results-count", "status"]) this.text(identifier, "");
+    for (const identifier of ["token", "title", "notes", "bbox", "sensor", "start", "end"]) this.element(identifier).value = "";
+    this.element("synthetic").value = "false";
+    this.text("identity", "Not connected");
+    this.text("current", "No saved investigation open");
+    this.clearImage();
+    this.controls();
+  }
+
+  clearImage() {
+    if (this.imageURL) URL.revokeObjectURL(this.imageURL);
+    this.imageURL = null;
+    this.element("preview").removeAttribute("src");
+    this.element("preview").hidden = true;
+  }
+
+  clearRun() {
+    this.activeRun = null;
+    this.clearImage();
+    this.text("observation", "");
+    for (const identifier of ["runs", "run-artifacts"]) this.element(identifier).replaceChildren();
+    for (const identifier of ["run-status", "run-details"]) this.text(identifier, "");
+    this.element("review-note").value = "";
+  }
+
+  clearEvidence() {
+    this.evidencePreview = null;
+    this.pendingRefresh = null;
+    this.evidenceSelection.clear();
+    this.element("evidence-candidates").replaceChildren();
+    this.text("evidence-status", "");
+    this.text("evidence-receipt", "");
+    this.element("evidence-note").value = "";
+  }
+
+  async request(path, method = "GET", payload = undefined, image = false) {
+    if (typeof path !== "string" || !path.startsWith("/api/analyst/") || /[\\\r\n]/.test(path)) throw new Error("Unexpected catalog API path");
+    const address = new URL(path, "http://localhost");
+    if (address.origin !== "http://localhost" || !address.pathname.startsWith("/api/analyst/")) throw new Error("Unexpected catalog API path");
+    const epoch = this.epoch;
+    const headers = this.token ? {Authorization: `Bearer ${this.token}`} : {};
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    const response = await this.fetcher(path, {method, headers, signal: this.controller.signal, redirect: "error",
+      body: payload === undefined ? undefined : JSON.stringify(payload)});
+    if (epoch !== this.epoch) throw new DOMException("Access changed", "AbortError");
+    if (response.status === 401) {
+      this.clear();
+      this.text("status", "Access expired or a valid key is required. Connect again.");
+      throw new DOMException("Access expired", "AbortError");
+    }
+    if (!response.ok) {
+      let detail;
+      try { detail = (await response.json()).detail; } catch { detail = null; }
+      if (epoch !== this.epoch) throw new DOMException("Access changed", "AbortError");
+      throw new Error(response.status === 409 ? "Conflict: reload the investigation/run or check for new evidence again before retrying. Revisions and preview digests must match; save identifiers cannot be reused for different content." : `Request failed (${response.status}): ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+    }
+    const result = image ? await response.blob() : await response.json();
+    if (epoch !== this.epoch) throw new DOMException("Access changed", "AbortError");
+    return result;
+  }
+
+  async run(task) {
+    if (this.busy) return;
+    const epoch = this.epoch;
+    this.busy = true;
+    this.controls();
+    this.text("status", "Working…");
+    try {
+      await task();
+      if (epoch === this.epoch) this.text("status", "Ready. Experimental evidence is not an operational change declaration.");
+    } catch (error) {
+      if (epoch === this.epoch && error.name !== "AbortError") this.text("status", error.message);
+    } finally {
+      if (epoch === this.epoch) { this.busy = false; this.controls(); }
+    }
+  }
+
+  row(label, buttonLabel, action) {
+    const row = this.document.createElement("div");
+    row.className = "row";
+    const description = this.document.createElement("p");
+    description.textContent = label;
+    const button = this.document.createElement("button");
+    button.type = "button";
+    button.textContent = buttonLabel;
+    button.addEventListener("click", () => this.run(action));
+    row.append(description, button);
+    return row;
+  }
+
+  renderObservations(observations) {
+    this.element("results").replaceChildren();
+    for (const observation of observations) {
+      const row = this.row(`${observation.scene_id} · ${observation.acquisition_time} · ${observation.sensor} · ${observation.synthetic ? "SYNTHETIC" : "non-synthetic input label"}`,
+        "Inspect", () => this.inspect(observation.scene_id));
+      const label = this.document.createElement("label");
+      const checkbox = this.document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = this.selection.has(observation.scene_id);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked && this.selection.size >= 200) {
+          checkbox.checked = false;
+          this.text("status", "Select at most 200 observations.");
+        } else if (checkbox.checked) this.selection.add(observation.scene_id);
+        else this.selection.delete(observation.scene_id);
+        this.controls();
+      });
+      label.append(checkbox, this.document.createTextNode("Include " + observation.scene_id));
+      row.append(label);
+      this.element("results").append(row);
+    }
+  }
+
+  async search(filters = this.filters, resetSelection = false) {
+    const result = await this.request("/api/analyst/catalog/search", "POST", filters);
+    this.filters = filters;
+    if (resetSelection) this.selection.clear();
+    this.total = result.total;
+    this.text("results-count", `${result.total} matching observations; acquisition-date order, not semantic ranking.`);
+    this.renderObservations(result.items);
+  }
+
+  async inspect(sceneID) {
+    this.clearImage();
+    const observation = await this.request(`/api/analyst/catalog/scenes/${encodeURIComponent(sceneID)}`);
+    this.text("observation", JSON.stringify(observation, null, 2));
+    const blob = await this.request(observation.asset.preview_path, "GET", undefined, true);
+    this.imageURL = URL.createObjectURL(blob);
+    this.element("preview").src = this.imageURL;
+    this.element("preview").alt = "Stored observation false-color preview";
+    this.element("preview").hidden = false;
+  }
+
+  showSaved(investigation) {
+    this.clearEvidence();
+    this.clearRun();
+    this.active = investigation;
+    this.element("title").value = investigation.title;
+    this.element("notes").value = investigation.notes;
+    this.text("current", `${investigation.title} · revision ${investigation.revision} · ${investigation.observations.length} pinned observations`);
+    this.text("details", JSON.stringify(investigation, null, 2));
+    this.element("pinned").replaceChildren();
+    for (const observation of investigation.observations) {
+      this.element("pinned").append(this.row(`${observation.scene_id} · ${observation.acquisition_time} · ${observation.synthetic ? "SYNTHETIC" : "non-synthetic input label"}`,
+        "Inspect pinned observation", () => this.inspect(observation.scene_id)));
+    }
+  }
+
+  async savedList(offset = this.savedOffset) {
+    const result = await this.request(`/api/analyst/investigations?offset=${offset}&limit=20`);
+    this.savedOffset = offset;
+    this.savedTotal = result.total;
+    this.element("saved").replaceChildren();
+    for (const summary of result.items) {
+      const row = this.row(`${summary.title} · revision ${summary.revision} · ${summary.observation_count} observations`, "Open",
+        async () => this.showSaved(await this.request(`/api/analyst/investigations/${encodeURIComponent(summary.investigation_id)}`)));
+      this.element("saved").append(row);
+    }
+  }
+
+  async save() {
+    const content = {title: this.element("title").value, notes: this.element("notes").value,
+      scene_ids: [...this.selection].sort(), search_context: this.filters};
+    const key = JSON.stringify(content);
+    if (!this.pendingSave || this.pendingSave.key !== key) this.pendingSave = {key, requestID: crypto.randomUUID()};
+    this.showSaved(await this.request("/api/analyst/investigations", "POST", {...content, request_id: this.pendingSave.requestID}));
+    await this.savedList();
+  }
+
+  async edit() {
+    this.showSaved(await this.request(`/api/analyst/investigations/${encodeURIComponent(this.active.investigation_id)}`, "PATCH",
+      {expected_revision: this.active.revision, title: this.element("title").value, notes: this.element("notes").value}));
+    await this.savedList();
+  }
+
+  async export() {
+    const snapshot = await this.request(`/api/analyst/investigations/${encodeURIComponent(this.active.investigation_id)}/export?revision=${this.active.revision}`);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"}));
+    const anchor = this.document.createElement("a");
+    anchor.href = url;
+    anchor.download = `investigation-${this.active.investigation_id}-r${this.active.revision}.json`;
+    this.document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async queueAnalysis() {
+    const run = await this.request(`/api/analyst/investigations/${encodeURIComponent(this.active.investigation_id)}/analysis-runs`, "POST",
+      {investigation_revision: this.active.revision});
+    this.showRun(run);
+    await this.runList();
+  }
+
+  async checkEvidence() {
+    const preview = await this.request(`/api/analyst/investigations/${encodeURIComponent(this.active.investigation_id)}/evidence-preview`);
+    if (preview.revision !== this.active.revision) throw new Error("Investigation changed. Reopen it before checking new evidence.");
+    this.clearEvidence();
+    this.evidencePreview = preview;
+    this.text("evidence-status", `${preview.candidates.length} candidates · ${preview.available_slots} remaining slots · exclusions ${JSON.stringify(preview.excluded)}. ${preview.notice}`);
+    for (const candidate of preview.candidates) {
+      const observation = candidate.observation;
+      const row = this.row(`${observation.scene_id} · ${observation.acquisition_time} · ${candidate.reason} · ${observation.synthetic ? "SYNTHETIC" : "non-synthetic input label"}`,
+        "Inspect candidate", () => this.inspect(observation.scene_id));
+      const label = this.document.createElement("label");
+      const checkbox = this.document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.disabled = !["analyst", "admin"].includes(this.role);
+      checkbox.addEventListener("change", () => {
+        if (this.busy) { checkbox.checked = this.evidenceSelection.has(observation.scene_id); return; }
+        if (checkbox.checked && this.evidenceSelection.size >= preview.available_slots) {
+          checkbox.checked = false;
+          this.text("status", "The investigation cannot exceed 200 observations.");
+        } else if (checkbox.checked) this.evidenceSelection.add(observation.scene_id);
+        else this.evidenceSelection.delete(observation.scene_id);
+        this.controls();
+      });
+      label.append(checkbox, this.document.createTextNode("Add " + observation.scene_id));
+      row.append(label);
+      this.element("evidence-candidates").append(row);
+    }
+  }
+
+  async acceptEvidence() {
+    const preview = this.evidencePreview;
+    const updated = await this.request(`/api/analyst/investigations/${encodeURIComponent(preview.investigation_id)}/evidence-refresh`, "POST",
+      {expected_revision: preview.revision, preview_digest: preview.preview_digest, scene_ids: [...this.evidenceSelection].sort(), note: this.element("evidence-note").value});
+    this.showSaved(updated);
+    await this.savedList();
+    await this.runList();
+  }
+
+  async acceptAndAnalyze() {
+    const preview = this.evidencePreview;
+    const content = {expected_revision: preview.revision, preview_digest: preview.preview_digest,
+      scene_ids: [...this.evidenceSelection].sort(), note: this.element("evidence-note").value.trim()};
+    const key = JSON.stringify({investigation_id: preview.investigation_id, ...content});
+    if (!this.pendingRefresh || this.pendingRefresh.key !== key) this.pendingRefresh = {key, requestID: crypto.randomUUID()};
+    const requestID = this.pendingRefresh.requestID;
+    this.text("evidence-receipt", `Request ${requestID}: awaiting confirmation. Retry unchanged after a connection failure.`);
+    const receipt = await this.request(`/api/analyst/investigations/${encodeURIComponent(preview.investigation_id)}/evidence-refresh-analysis`, "POST",
+      {...content, request_id: requestID});
+    this.showSaved(receipt.investigation);
+    this.text("evidence-receipt", `Committed request ${receipt.request_id} · evidence revision ${receipt.investigation.revision} · run ${receipt.run_id}. Check the run for current worker status.`);
+    this.showRun(await this.request(receipt.run_path));
+    await this.savedList();
+    await this.runList();
+  }
+
+  async runList() {
+    const runs = await this.request(`/api/analyst/investigations/${encodeURIComponent(this.active.investigation_id)}/analysis-runs?limit=100`);
+    this.element("runs").replaceChildren();
+    for (const run of runs) {
+      this.element("runs").append(this.row(`Revision ${run.investigation_revision} · ${run.state} · ${run.run_id}`, "Open run",
+        async () => this.showRun(await this.request(`/api/analyst/analysis-runs/${encodeURIComponent(run.run_id)}`))));
+    }
+    if (this.activeRun) this.showRun(await this.request(`/api/analyst/analysis-runs/${encodeURIComponent(this.activeRun.run_id)}`));
+  }
+
+  showRun(run) {
+    this.activeRun = run;
+    this.clearImage();
+    this.text("observation", "");
+    this.text("run-status", `${run.state} · ${run.result?.outcome || "No result"} · ${run.source_revision_stale ? "SOURCE REVISION STALE" : "Pinned source revision"} · review ${run.review?.revision || 0}`);
+    this.text("run-details", JSON.stringify(run, null, 2));
+    this.element("run-artifacts").replaceChildren();
+    for (const [index, asset] of (run.result?.artifacts || []).entries()) {
+      this.element("run-artifacts").append(this.row(`${asset.scene_id} · checksum ${asset.checksum}`, "Inspect built-up mask", async () => {
+        const blob = await this.request(`/api/analyst/analysis-runs/${encodeURIComponent(run.run_id)}/artifacts/${index}`, "GET", undefined, true);
+        this.clearImage();
+        this.imageURL = URL.createObjectURL(blob);
+        this.element("preview").src = this.imageURL;
+        this.element("preview").alt = "Experimental built-up spectral mask; not a confirmed operational event";
+        this.element("preview").hidden = false;
+        this.text("observation", JSON.stringify(asset, null, 2));
+      }));
+    }
+  }
+
+  async reviewRun(decision) {
+    const run = this.activeRun;
+    const path = `/api/analyst/analysis-runs/${encodeURIComponent(run.run_id)}`;
+    await this.request(path + "/reviews", "POST", {result_digest: run.result_digest,
+      expected_review_revision: run.review?.revision || 0, decision, note: this.element("review-note").value});
+    this.showRun(await this.request(path));
+  }
+
+  async exportRun() {
+    const run = this.activeRun;
+    const query = run.review ? `?review_revision=${run.review.revision}` : "?review_revision=0";
+    const snapshot = await this.request(`/api/analyst/analysis-runs/${encodeURIComponent(run.run_id)}/export${query}`);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"}));
+    const anchor = this.document.createElement("a");
+    anchor.href = url;
+    anchor.download = `analysis-${run.run_id}-review-${run.review?.revision || 0}.json`;
+    this.document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  connect(token) {
+    this.clear();
+    this.token = token.trim();
+    return this.run(async () => {
+      const workspace = await this.request("/api/analyst/catalog/workspace");
+      this.role = workspace.role;
+      this.text("identity", `${workspace.actor} · ${workspace.role} · ${workspace.storage}`);
+      await this.search();
+      await this.savedList();
+    });
+  }
+
+  bind() {
+    this.element("access-form").addEventListener("submit", event => { event.preventDefault(); this.connect(this.element("token").value); });
+    this.element("sign-out").addEventListener("click", () => this.clear());
+    this.element("search-form").addEventListener("submit", event => {
+      event.preventDefault();
+      this.run(async () => {
+        const filters = filtersFrom(Object.fromEntries(["bbox", "sensor", "start", "end", "synthetic"].map(name => [name, this.element(name).value])));
+        await this.search(filters, true);
+      });
+    });
+    this.element("save-form").addEventListener("submit", event => { event.preventDefault(); if (!this.element("save").disabled) this.run(() => this.save()); });
+    for (const [identifier, method] of [["edit", "edit"], ["refresh", "savedList"], ["export", "export"]]) {
+      this.element(identifier).addEventListener("click", () => this.run(() => this[method]()));
+    }
+    this.element("history").addEventListener("click", () => this.run(async () => {
+      this.text("details", JSON.stringify(await this.request(`/api/analyst/investigations/${encodeURIComponent(this.active.investigation_id)}/history`), null, 2));
+    }));
+    for (const [identifier, method] of [["analyze", "queueAnalysis"], ["runs-refresh", "runList"], ["run-export", "exportRun"],
+                                       ["evidence-check", "checkEvidence"], ["evidence-accept", "acceptEvidence"], ["evidence-analyze", "acceptAndAnalyze"]]) {
+      this.element(identifier).addEventListener("click", () => { if (!this.element(identifier).disabled) this.run(() => this[method]()); });
+    }
+    for (const decision of ["confirm", "reject", "uncertain"]) {
+      this.element(`review-${decision}`).addEventListener("click", () => {
+        if (!this.element(`review-${decision}`).disabled) this.run(() => this.reviewRun(decision));
+      });
+    }
+    this.element("run-history").addEventListener("click", () => this.run(async () => {
+      this.text("run-details", JSON.stringify(await this.request(`/api/analyst/analysis-runs/${encodeURIComponent(this.activeRun.run_id)}/history`), null, 2));
+    }));
+    for (const [identifier, direction] of [["previous", -1], ["next", 1]]) {
+      this.element(identifier).addEventListener("click", () => this.run(() => this.search({...this.filters, offset: this.filters.offset + direction * 20})));
+    }
+    for (const [identifier, direction] of [["saved-previous", -1], ["saved-next", 1]]) {
+      this.element(identifier).addEventListener("click", () => this.run(() => this.savedList(this.savedOffset + direction * 20)));
+    }
+    this.connect("");
+  }
+}
+
+if (globalThis.document) new CatalogWorkspace(globalThis.document).bind();

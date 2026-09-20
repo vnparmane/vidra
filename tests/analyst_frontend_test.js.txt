@@ -1,0 +1,107 @@
+import {AnalystClient, apiPath, pairIsOrdered} from "./api.js";
+import {project, unproject, boundsFromView, EXTENT} from "./map.js";
+import {escapeHTML, resultCards, history} from "./views.js";
+import {ids} from "./fixture.js";
+
+function assert(condition, message = "Assertion failed") { if (!condition) throw new Error(message); }
+async function rejects(promise, fragment) { try { await promise; } catch (error) { assert(error.message.includes(fragment), error.message); return error; } throw new Error("Expected rejection"); }
+
+Deno.test("Analyst client uses typed API paths and in-memory tokens", async () => {
+  const client = new AnalystClient(async (path, options) => {
+    assert(path === "/api/analyst/search"); assert(options.headers.Authorization === "Bearer private-key");
+    assert(options.method === "POST"); assert(JSON.parse(options.body).query === "water");
+    return new Response(JSON.stringify({data_mode: "mock", items: []}));
+  });
+  client.setToken(" private-key "); assert((await client.post("/api/analyst/search", {query: "water"})).data_mode === "mock");
+});
+
+Deno.test("Bearer requests cannot escape the analyst contract origin", () => {
+  for (const path of ["https://evil.example", "//evil.example/api/analyst/x", "/api/analyst/../../access/keys", "/api/analyst/%2e%2e/access/keys", "/api/analyst/\\evil.example"]) {
+    let failed = false; try { apiPath(path); } catch { failed = true; } assert(failed, path);
+  }
+  assert(apiPath("/api/analyst/scenes/scene/preview?product=change").startsWith("/api/analyst/"));
+});
+
+Deno.test("Superseded search cannot overwrite newer results", async () => {
+  const completions = [];
+  const client = new AnalystClient(() => new Promise((resolve) => completions.push(resolve)));
+  const old = client.get("/api/analyst/workspace", "search");
+  const fresh = client.get("/api/analyst/workspace", "search");
+  completions[1](new Response(JSON.stringify({version: "new"})));
+  assert((await fresh).version === "new");
+  completions[0](new Response(JSON.stringify({version: "old"})));
+  const error = await rejects(old, "replaced"); assert(error.quiet);
+});
+
+Deno.test("Credential changes invalidate in-flight JSON and image bodies", async () => {
+  let complete;
+  const client = new AnalystClient(() => new Promise((resolve) => { complete = resolve; }));
+  client.setToken("tenant-a");
+  const request = client.image("/api/analyst/scenes/one/preview");
+  client.setToken("tenant-b");
+  complete(new Response(new Uint8Array([1, 2, 3])));
+  assert((await rejects(request, "access changed")).quiet);
+});
+
+Deno.test("Validation failures preserve actionable status", async () => {
+  const client = new AnalystClient(async () => new Response(JSON.stringify({detail: [{msg: "Date filters require timezones"}]}), {status: 422}));
+  const error = await rejects(client.post("/api/analyst/search", {}), "timezones"); assert(error.status === 422);
+});
+
+Deno.test("Pair selection must be strictly chronological", () => {
+  const observations = [{scene: {scene_id: "first", acquisition_time: "2024-01-01T00:00:00Z"}}, {scene: {scene_id: "second", acquisition_time: "2025-01-01T00:00:00Z"}}];
+  assert(pairIsOrdered(observations, "first", "second"));
+  assert(!pairIsOrdered(observations, "second", "first"));
+  assert(!pairIsOrdered(observations, "first", "first"));
+  assert(!pairIsOrdered(observations, "missing", "second"));
+});
+
+Deno.test("Map projection and extent preserve longitude latitude orientation", () => {
+  const position = [73.84, 18.52]; const restored = unproject(...project(...position));
+  assert(Math.abs(restored[0] - position[0]) < 1e-10); assert(Math.abs(restored[1] - position[1]) < 1e-10);
+  const bounds = boundsFromView([0, 0, 1000, 630]); assert(bounds.every((value, index) => Math.abs(value - EXTENT[index]) < 1e-10));
+});
+
+Deno.test("Cards use supplied preview contracts and escape user-derived fields", () => {
+  const markup = resultCards({items: [{rank: 1, matching_scene_ids: ["scene"], preview_path: "/api/analyst/scenes/opaque/preview", event: {
+    event_id: "event", category: "water", title: "<img onerror='attack'>", review_status: "unreviewed", area_name: "A & B", supporting_observations: 2,
+  }}]}, null);
+  assert(markup.includes("data-preview=\"/api/analyst/scenes/opaque/preview\""));
+  assert(!markup.includes("<img onerror")); assert(markup.includes("A &amp; B"));
+  assert(escapeHTML('"<>&') === "&quot;&lt;&gt;&amp;");
+});
+
+Deno.test("Archived reviewer content cannot introduce executable markup", () => {
+  const markup = history({versions: [{version: 1, reason: "human_review", recorded_at: "2026-01-01T00:00:00Z", event: {
+    review_status: "accepted", observation_count: 6, evidence_revision: "a".repeat(64),
+  }, review: {actor: "<script>", note: "<iframe src=evil>"}}]});
+  assert(!markup.includes("<script>")); assert(!markup.includes("<iframe"));
+});
+
+Deno.test("Shell bootstrap and access changes clear private DOM synchronously", async () => {
+  const originalDocument = globalThis.document, originalWindow = globalThis.window, originalFetch = globalThis.fetch;
+  class Element {
+    constructor() { this.listeners = {}; this.dataset = {}; this.value = ""; this.textContent = ""; this.innerHTML = ""; this.open = false; this.src = ""; this.hidden = false; this.classList = {add() {}, remove() {}, toggle() {}}; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    querySelectorAll() { return []; }
+    querySelector(name) { return name === "svg" ? new Element() : null; }
+    setAttribute() {} removeAttribute() {} showModal() { this.open = true; } close() { this.open = false; }
+  }
+  const elements = Object.fromEntries(ids.map((identifier) => [identifier, new Element()]));
+  try {
+    globalThis.document = {getElementById: (id) => elements[id], querySelectorAll: () => []};
+    globalThis.window = {addEventListener() {}};
+    globalThis.fetch = async () => new Response(JSON.stringify({detail: "Authenticate"}), {status: 401});
+    await import("./app.js");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert(elements["access-dialog"].open);
+    elements["results"].innerHTML = "PRIVATE SCENES"; elements["investigation"].innerHTML = "PRIVATE REVIEW";
+    elements["arrival-result"].textContent = "PRIVATE ARRIVAL"; elements["access-token"].value = "new-key";
+    let complete;
+    globalThis.fetch = () => new Promise((resolve) => { complete = resolve; });
+    const submission = elements["access-form"].listeners.submit({preventDefault() {}});
+    assert(!elements["results"].innerHTML.includes("PRIVATE")); assert(!elements["investigation"].innerHTML.includes("PRIVATE"));
+    assert(elements["arrival-result"].textContent === ""); assert(elements["access-token"].value === "");
+    complete(new Response(JSON.stringify({detail: "Authenticate"}), {status: 401})); await submission;
+  } finally { globalThis.document = originalDocument; globalThis.window = originalWindow; globalThis.fetch = originalFetch; }
+});

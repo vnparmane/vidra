@@ -1,0 +1,167 @@
+import {request, post, setToken, hasToken, captureAccess} from "./api.js";
+import {byId, escapeHTML, date, titles, badge, notify, applyRole, releaseImages, guarded} from "./ui.js";
+import {renderMap} from "./map.js";
+import {renderInvestigation} from "./investigation.js";
+import {renderCatalog, renderActivity} from "./operations.js";
+
+const state = {sites:[], events:[], selected:null, detail:null, view:"overview", role:"admin", focused:false, refreshId:0, selectionId:0, authRequired:false};
+function query() {
+  const parameters = new URLSearchParams();
+  for (const [key, name] of [["q", "search-text"], ["site_id", "site-filter"], ["event_type", "type-filter"], ["status", "status-filter"]]) {
+    const value = byId(name).value.trim(); if (value) parameters.set(key, value);
+  }
+  return parameters.toString();
+}
+function drawMap() {
+  const filtered = state.sites.filter((site) => !byId("site-filter").value || site.site_id === byId("site-filter").value);
+  renderMap(byId("map"), filtered, state.events, state.selected, (siteId) => {
+    const event = state.events.find((item) => item.site_id === siteId);
+    if (event) selectEvent(event.event_id); else notify("No matching events for this area. Inspect its observation catalog.");
+  }, state.focused);
+}
+function drawEvents() {
+  byId("result-count").textContent = `${state.events.length} events`;
+  byId("event-list").innerHTML = state.events.map((event) => `<button class="event-card ${state.selected === event.event_id ? "selected" : ""}" data-event="${event.event_id}" aria-pressed="${state.selected === event.event_id}"><div><strong>${titles[event.event_type]}</strong>${badge(event.status)}</div><p>⌖ ${escapeHTML(event.site_name)}</p><small>${date(event.first_detected)} · ${event.confirming_dates} supporting dates <span class="amber">${event.synthetic ? "SYNTHETIC" : "IMPORTED"}</span></small></button>`).join("") || '<div class="empty-text">No matching events.<br>Add observations or adjust your filters.</div>';
+  byId("event-list").querySelectorAll("[data-event]").forEach((button) => button.addEventListener("click", () => selectEvent(button.dataset.event)));
+}
+async function selectEvent(eventId, focus = true) {
+  const ticket = ++state.selectionId; state.selected = eventId; if (focus) state.focused = true;
+  drawEvents(); drawMap();
+  try {
+    const detail = await request(`/api/events/${eventId}`);
+    if (ticket !== state.selectionId) return;
+    state.detail = detail;
+    renderInvestigation(byId("investigation"), detail, state.role, async () => { state.detail = null; await refresh(); });
+  } catch (error) {
+    if (ticket !== state.selectionId) return;
+    releaseImages(byId("investigation"));
+    byId("investigation").innerHTML = `<div class="empty"><h2>Evidence unavailable</h2><p>${escapeHTML(error.message)}</p></div>`;
+    state.detail = null; notify(error.message, true);
+  }
+}
+function emptyInvestigation() {
+  releaseImages(byId("investigation"));
+  byId("investigation").innerHTML = '<div class="empty"><span>⌖</span><h2>Your investigation starts here.</h2><p>Add observations or load the clearly labeled synthetic example.</p><button class="primary" id="load-demo-empty" data-role="admin">Load synthetic example</button></div>';
+  byId("load-demo-empty").addEventListener("click", (action) => guarded(action.currentTarget, loadDemo));
+  applyRole(byId("investigation"), state.role);
+}
+async function refresh(silent = false) {
+  const ticket = ++state.refreshId;
+  try {
+    const [health, sites, result, all, activity, queue] = await Promise.all([request("/api/health"), request("/api/sites"), request(`/api/events?${query()}`), request("/api/events"), request("/api/activity"), request("/api/queue")]);
+    if (ticket !== state.refreshId) return false;
+    state.sites = sites; state.events = result.events; state.role = health.role;
+    const currentFilter = byId("site-filter").value;
+    byId("site-filter").innerHTML = '<option value="">All areas</option>' + sites.map((site) => `<option value="${escapeHTML(site.site_id)}">${escapeHTML(site.name)}</option>`).join("");
+    byId("site-filter").value = currentFilter;
+    byId("count-scenes").textContent = health.counts.scenes; byId("count-sites").textContent = health.counts.sites;
+    byId("count-confirmed").textContent = all.events.filter((event) => event.status === "confirmed").length;
+    byId("count-queue").textContent = ["queued", "retry", "running"].reduce((total, name) => total + (queue.counts[name] || 0), 0);
+    byId("connection").textContent = `${health.worker.running ? "Worker running" : "API connected"} · ${health.role}${health.worker.last_error ? " · worker error" : ""}`;
+    byId("policy-content").textContent = JSON.stringify(health.policy, null, 2);
+    byId("query-info").textContent = byId("search-text").value ? `Interpreted: ${JSON.stringify(result.interpreted_filters)} · strict supported grammar, not an LLM` : "";
+    if (!state.events.some((event) => event.event_id === state.selected)) { state.selected = state.events[0]?.event_id || null; state.detail = null; state.selectionId++; }
+    drawEvents(); drawMap(); renderActivity(activity, queue, state.role, refresh); applyRole(document, state.role);
+    if (state.view === "catalog") await renderCatalog(sites);
+    if (state.selected) {
+      const current = state.events.find((event) => event.event_id === state.selected);
+      if (!state.detail || current.revision !== state.detail.revision || current.status !== state.detail.status) await selectEvent(state.selected, false);
+    } else emptyInvestigation();
+    return true;
+  } catch (error) {
+    if (ticket !== state.refreshId) return false;
+    state.events = []; state.selected = null; state.detail = null; state.selectionId++;
+    releaseImages(byId("investigation")); drawEvents(); drawMap();
+    byId("query-info").textContent = error.message;
+    byId("investigation").innerHTML = `<div class="empty"><h2>Results unavailable</h2><p>${escapeHTML(error.message)}</p></div>`;
+    byId("connection").textContent = "Refresh failed · results unavailable";
+    if (error.status === 401 && !byId("auth-dialog").open) byId("auth-dialog").showModal();
+    if (!silent) notify(error.message, true);
+    return false;
+  }
+}
+async function loadDemo() {
+  const result = await post("/api/demo");
+  byId("sources-dialog").close(); notify(`${result.added_scenes} synthetic observations added. Not real satellite data.`); await refresh();
+}
+for (const name of ["load-demo", "load-demo-empty"]) byId(name).addEventListener("click", (action) => guarded(action.currentTarget, loadDemo));
+byId("open-sources").addEventListener("click", () => byId("sources-dialog").showModal());
+byId("open-policy").addEventListener("click", () => byId("policy-dialog").showModal());
+byId("auth-open").addEventListener("click", () => byId("auth-dialog").showModal());
+document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => byId(button.dataset.close).close()));
+document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", async () => {
+  state.view = button.dataset.view;
+  document.querySelectorAll("[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === state.view));
+  for (const view of ["overview", "catalog", "activity", "tools"]) byId(`${view}-view`).hidden = view !== state.view;
+  byId("breadcrumb").textContent = button.textContent.trim();
+  if (state.view === "catalog") { try { await renderCatalog(state.sites); } catch (error) { notify(error.message, true); } }
+}));
+document.querySelectorAll("[data-source]").forEach((button) => button.addEventListener("click", () => {
+  for (const source of ["upload", "discovery", "demo"]) byId(`source-${source}`).hidden = source !== button.dataset.source;
+  document.querySelectorAll("[data-source]").forEach((item) => { item.className = item === button ? "secondary" : "quiet"; });
+}));
+byId("search-form").addEventListener("submit", (event) => { event.preventDefault(); refresh(); });
+for (const name of ["site-filter", "type-filter", "status-filter"]) byId(name).addEventListener("change", () => refresh());
+byId("reset-filters").addEventListener("click", () => { for (const name of ["search-text", "site-filter", "type-filter", "status-filter"]) byId(name).value = ""; state.focused = false; refresh(); });
+byId("fit-map").addEventListener("click", () => { state.focused = false; drawMap(); });
+byId("site-form").addEventListener("submit", (event) => {
+  event.preventDefault(); const values = new FormData(event.target);
+  guarded(event.submitter, async () => { const site = await post("/api/sites", {name:values.get("name"), bbox:values.get("bbox").split(",").map(Number)}); byId("new-site").textContent = `Use this site_id in your JSON: ${site.site_id}`; await refresh(); });
+});
+byId("scene-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0]; if (!file) return;
+  const assertAccess = captureAccess();
+  try {
+    if (file.size > 4 * 1024 * 1024) throw new Error("File exceeds 4 MiB limit");
+    const payload = JSON.parse(await file.text()); assertAccess();
+    const queued = byId("queue-upload").checked;
+    const result = await post(queued ? "/api/scenes/queue" : "/api/scenes", payload);
+    notify(queued ? `Durably queued: ${result.task_id}` : result.duplicate ? "Already ingested; no duplicate created." : "Observation ingested and evidence updated."); await refresh();
+  } catch (error) { notify(error.message, true); }
+  finally { event.target.value = ""; }
+});
+byId("discovery-form").addEventListener("submit", (event) => {
+  event.preventDefault(); const values = new FormData(event.target);
+  guarded(event.submitter, async () => {
+    byId("discovery-results").textContent = "Contacting provider…";
+    try { const result = await post("/api/discover", {name:"discovery", bbox:values.get("bbox").split(",").map(Number), start:`${values.get("start")}T00:00:00Z`, end:`${values.get("end")}T00:00:00Z`}); byId("discovery-results").textContent = JSON.stringify(result, null, 2); }
+    catch (error) { byId("discovery-results").textContent = error.message; throw error; }
+  });
+});
+byId("process-queue").addEventListener("click", (action) => guarded(action.currentTarget, async () => { const result = await post("/api/inbox/process"); notify(`Processed ${result.processed} tasks. See the queue for outcomes.`); await refresh(); }));
+byId("check-integrity").addEventListener("click", (action) => guarded(action.currentTarget, async () => { byId("integrity-results").textContent = JSON.stringify(await request("/api/integrity"), null, 2); }));
+byId("evaluation-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0]; if (!file) return;
+  const assertAccess = captureAccess();
+  try { if (file.size > 4 * 1024 * 1024) throw new Error("File exceeds 4 MiB limit"); const payload = JSON.parse(await file.text()); assertAccess(); byId("evaluation-results").textContent = JSON.stringify(await post("/api/evaluate", payload), null, 2); }
+  catch (error) { notify(error.message, true); }
+  finally { event.target.value = ""; }
+});
+byId("auth-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); setToken(byId("auth-token").value); byId("auth-token").value = ""; clearWorkspace();
+  if (await refresh()) { byId("auth-status").textContent = `Connected as ${state.role}.`; byId("auth-dialog").close(); }
+  else byId("auth-status").textContent = "Connection failed. Check your token and any active search filters.";
+});
+function clearWorkspace() {
+  state.selectionId++; state.refreshId++; state.sites = []; state.events = []; state.selected = null; state.detail = null;
+  state.role = state.authRequired ? "viewer" : "admin";
+  for (const name of ["catalog-body", "alerts-list", "queue-list", "jobs-list", "snapshot-content", "evaluation-results", "integrity-results", "policy-content", "count-scenes", "count-sites", "count-confirmed", "count-queue", "new-site", "discovery-results", "query-info"]) byId(name).textContent = "";
+  byId("site-filter").innerHTML = '<option value="">All areas</option>';
+  for (const name of ["search-text", "site-filter", "type-filter", "status-filter"]) byId(name).value = "";
+  releaseImages(byId("investigation"));
+  byId("investigation").innerHTML = '<div class="empty"><h2>Access cleared</h2><p>Authenticate to load protected observations again.</p></div>';
+  drawEvents(); drawMap(); applyRole(document, state.role);
+  byId("auth-status").textContent = "Access changed.";
+}
+byId("sign-out").addEventListener("click", () => {
+  setToken(""); clearWorkspace(); byId("auth-status").textContent = "Token cleared."; refresh(true);
+});
+async function initialize() {
+  try { const capabilities = await request("/api/capabilities"); state.authRequired = capabilities.auth_required; if (state.authRequired && !hasToken()) { byId("auth-dialog").showModal(); return; } await refresh(); }
+  catch (error) { notify(error.message, true); }
+}
+initialize();
+setInterval(() => {
+  if (document.hidden || document.querySelector("dialog[open]") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || (state.authRequired && !hasToken())) return;
+  refresh(true);
+}, 15000);

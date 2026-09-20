@@ -1,0 +1,35 @@
+export const byId = (name) => document.getElementById(name);
+export const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[character]));
+export const date = (value) => value ? new Date(value).toLocaleDateString("en-GB", {day:"2-digit", month:"short", year:"numeric", timeZone:"UTC"}) : "—";
+export const percent = (value) => `${Math.round(value * 100)}%`;
+export const number = (value) => value == null ? "—" : Number(value).toFixed(3);
+export const titles = {built_up_signal:"Built-up signal", vegetation_loss:"Vegetation loss"};
+export const statuses = {confirmed:"Rule-confirmed", review:"Needs review", contradicted:"Contradicted", reviewed:"Human accepted", rejected:"Human rejected", withdrawn:"Withdrawn"};
+export const badge = (value) => `<span class="badge ${escapeHTML(value)}">${escapeHTML(statuses[value] || value)}</span>`;
+let timer;
+export function notify(message, error = false) {
+  const toast = byId("toast"); toast.textContent = message; toast.hidden = false;
+  toast.classList.toggle("error", error); clearTimeout(timer);
+  timer = setTimeout(() => { toast.hidden = true; }, error ? 12000 : 7000);
+}
+export function applyRole(root, role) {
+  const rank = {viewer:1, analyst:2, admin:3};
+  root.querySelectorAll("[data-role]").forEach((element) => {
+    element.dataset.roleBlocked = String((rank[role] || 0) < (rank[element.dataset.role] || Infinity));
+    element.disabled = element.dataset.roleBlocked === "true" || element.dataset.blocked === "true" || element.dataset.busy === "true";
+  });
+}
+export function releaseImages(container) {
+  container.querySelectorAll("img").forEach((image) => { if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src); });
+}
+export async function guarded(button, callback) {
+  const initiallyDisabled = button.disabled;
+  button.dataset.busy = "true";
+  button.disabled = true;
+  try { return await callback(); }
+  catch (error) { notify(error.message, true); }
+  finally {
+    delete button.dataset.busy;
+    button.disabled = initiallyDisabled || button.dataset.roleBlocked === "true" || button.dataset.blocked === "true";
+  }
+}

@@ -1,0 +1,54 @@
+export class AccessChanged extends Error {
+  constructor() { super("Request replaced or workspace access changed"); this.quiet = true; }
+}
+
+export function apiPath(path) {
+  if (typeof path !== "string" || !path.startsWith("/api/analyst/") || /[\\\r\n]/.test(path)) throw new Error("Invalid analyst API path");
+  const url = new URL(path, "http://localhost");
+  if (url.origin !== "http://localhost" || !url.pathname.startsWith("/api/analyst/")) throw new Error("Invalid analyst API path");
+  return path;
+}
+
+export class AnalystClient {
+  constructor(fetcher = (...args) => fetch(...args)) { this.fetcher = fetcher; this.token = ""; this.epoch = 0; this.sequence = 0; this.pending = new Map(); }
+  setToken(value) { this.token = value.trim(); this.reset(); }
+  reset() { this.epoch++; for (const controller of this.pending.values()) controller.abort(); this.pending.clear(); }
+  async request(path, {method = "GET", payload, channel, image = false} = {}) {
+    apiPath(path);
+    const key = channel || `request-${++this.sequence}`;
+    this.pending.get(key)?.abort();
+    const controller = new AbortController(); this.pending.set(key, controller);
+    const epoch = this.epoch;
+    const current = () => { if (epoch !== this.epoch || this.pending.get(key) !== controller || controller.signal.aborted) throw new AccessChanged(); };
+    const headers = this.token ? {Authorization: `Bearer ${this.token}`} : {};
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await this.fetcher(path, {method, headers, signal: controller.signal, body: payload === undefined ? undefined : JSON.stringify(payload)});
+      current();
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})); current();
+        const detail = Array.isArray(body.detail) ? body.detail.map((item) => item.msg).join("; ") : body.detail;
+        const error = new Error(detail || `Request failed (${response.status})`); error.status = response.status; throw error;
+      }
+      const body = image ? await response.blob() : await response.json(); current();
+      return body;
+    } catch (error) {
+      if (epoch !== this.epoch || this.pending.get(key) !== controller) throw new AccessChanged();
+      if (error.name === "AbortError" || controller.signal.aborted) throw new Error("Request timed out. Retry when the API is available.");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (this.pending.get(key) === controller) this.pending.delete(key);
+    }
+  }
+  get(path, channel) { return this.request(path, {channel}); }
+  post(path, payload, channel) { return this.request(path, {method: "POST", payload, channel}); }
+  image(path, channel) { return this.request(path, {image: true, channel}); }
+}
+
+export function pairIsOrdered(observations, before, after) {
+  const first = observations.find((item) => item.scene.scene_id === before);
+  const second = observations.find((item) => item.scene.scene_id === after);
+  return Boolean(first && second && new Date(first.scene.acquisition_time) < new Date(second.scene.acquisition_time));
+}

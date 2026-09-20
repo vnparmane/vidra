@@ -1,0 +1,42 @@
+let token = "";
+let epoch = 0;
+export const setToken = (value) => { token = value.trim(); epoch++; };
+export const hasToken = () => Boolean(token);
+export const captureAccess = () => { const ticket = epoch; return () => ensureCurrent(ticket); };
+
+async function response(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  const headers = {...options.headers};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const result = await fetch(path, {...options, headers, signal: controller.signal});
+    if (!result.ok) {
+      let detail = `Request failed (${result.status})`;
+      try {
+        const body = await result.json();
+        detail = Array.isArray(body.detail) ? body.detail.map((item) => `${item.loc.join(".")}: ${item.msg}`).join("; ") : body.detail || detail;
+      } catch {}
+      const error = new Error(detail);
+      error.status = result.status;
+      throw error;
+    }
+    return result;
+  } finally { clearTimeout(timer); }
+}
+
+function ensureCurrent(ticket) {
+  if (ticket !== epoch) throw new Error("Access changed; previous request discarded");
+}
+export async function request(path, options = {}) {
+  const ticket = epoch; const body = await (await response(path, options)).json(); ensureCurrent(ticket); return body;
+}
+export function post(path, payload = {}) { return request(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)}); }
+export async function imageURL(path) { const ticket = epoch; const blob = await (await response(path)).blob(); ensureCurrent(ticket); return URL.createObjectURL(blob); }
+export async function download(path, filename) {
+  const ticket = epoch; const blob = await (await response(path)).blob(); ensureCurrent(ticket);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url; anchor.download = filename; anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

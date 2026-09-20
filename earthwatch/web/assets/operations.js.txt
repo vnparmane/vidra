@@ -1,0 +1,16 @@
+import {request, post} from "./api.js";
+import {byId, escapeHTML, date, percent, number, titles, statuses, badge, guarded, notify, applyRole} from "./ui.js";
+
+export async function renderCatalog(sites) {
+  const groups = await Promise.all(sites.map(async (site) => ({site, scenes:await request(`/api/sites/${encodeURIComponent(site.site_id)}/scenes`)})));
+  byId("catalog-body").innerHTML = groups.flatMap(({site, scenes}) => scenes.map((scene) => `<tr><td><code>${escapeHTML(scene.scene_id)}</code><small>${escapeHTML(scene.source)}</small><small class="amber">${scene.synthetic ? "SYNTHETIC" : "IMPORTED"}</small></td><td>${escapeHTML(site.name)}</td><td>${date(scene.acquired_at)}</td><td>${percent(scene.summary.usable_fraction)}</td><td>${number(scene.summary.ndvi)}</td><td>${scene.shape.join(" × ")}<small>${escapeHTML(scene.sensor)}</small></td></tr>`)).join("") || '<tr><td colspan="6">No observations yet. Create an area and add prepared data.</td></tr>';
+}
+
+export function renderActivity(activity, queue, role, onChange) {
+  byId("alerts-list").innerHTML = activity.alerts.map((item) => `<article class="activity-item"><div><strong>${titles[item.event_type]}</strong>${badge(item.status)}</div><p>${escapeHTML(item.site_name)} ${item.synthetic ? "· SYNTHETIC" : ""}</p><p>${escapeHTML(item.previous_status || "new")} → ${escapeHTML(item.status)} · ${escapeHTML(item.reason)}</p><small>${date(item.created_at)} · Current: ${escapeHTML(statuses[item.current_status])}${item.current_revision !== item.revision ? " · Historical revision" : ""}</small>${item.acknowledged_at ? `<small>Acknowledged by ${escapeHTML(item.acknowledged_by)}</small>` : `<button class="quiet" data-ack="${item.alert_id}" data-role="analyst">Acknowledge</button>`}</article>`).join("") || '<p class="empty-text">No event transitions yet.</p>';
+  byId("queue-list").innerHTML = queue.tasks.map((item) => `<article class="activity-item"><div><code>${escapeHTML(item.task_id.slice(0, 12))}</code>${badge(item.state)}</div><p>Attempts: ${item.attempts} · ${date(item.updated_at)}</p>${item.last_error ? `<p class="warning">${escapeHTML(item.last_error)}</p>` : ''}${item.state === "failed" ? `<button class="secondary" data-retry="${escapeHTML(item.task_id)}" data-role="admin">Retry task</button>` : ''}</article>`).join("") || '<p class="empty-text">No queued inputs yet.</p>';
+  byId("jobs-list").innerHTML = activity.jobs.map((item) => `<article class="activity-item"><div><strong>${escapeHTML(item.scene_id || item.filename || item.task_id || "Ingestion")}</strong>${badge(item.status)}</div><p>${escapeHTML(item.message)}</p><small>${date(item.created_at)} · ${escapeHTML(item.source)}</small></article>`).join("") || '<p class="empty-text">The job log is empty.</p>';
+  applyRole(byId("activity-view"), role);
+  byId("alerts-list").querySelectorAll("[data-ack]").forEach((button) => button.addEventListener("click", () => guarded(button, async () => { await post(`/api/alerts/${button.dataset.ack}/acknowledge`); await onChange(); })));
+  byId("queue-list").querySelectorAll("[data-retry]").forEach((button) => button.addEventListener("click", () => guarded(button, async () => { await post(`/api/queue/${button.dataset.retry}/retry`); notify("Task queued for retry."); await onChange(); })));
+}

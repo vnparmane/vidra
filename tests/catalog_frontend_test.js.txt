@@ -1,0 +1,288 @@
+import {CatalogWorkspace, filtersFrom} from "./app.js";
+
+function assert(condition, message = "Assertion failed") { if (!condition) throw new Error(message); }
+async function rejects(promise, fragment) {
+  try { await promise; } catch (error) { assert(error.message.includes(fragment), error.message); return error; }
+  throw new Error("Expected rejection");
+}
+
+class Element {
+  constructor(tag = "div") { this.tag = tag; this.children = []; this.textContent = ""; this.value = ""; this.listeners = {}; }
+  set innerHTML(value) { throw new Error("Do not insert untrusted HTML: " + value); }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; this.textContent = ""; }
+  addEventListener(name, handler) { this.listeners[name] = handler; }
+  removeAttribute(name) { delete this[name]; }
+  click() {}
+  remove() {}
+}
+
+function documentFixture() {
+  const elements = new Map();
+  return {body: new Element("body"), getElementById(identifier) {
+    if (!elements.has(identifier)) elements.set(identifier, new Element());
+    return elements.get(identifier);
+  }, createElement: tag => new Element(tag), createTextNode: text => ({textContent: text})};
+}
+
+function response(document, status = 200) { return new Response(JSON.stringify(document), {status}); }
+function saved(title = "Test") { return {investigation_id: "opaque-id", title, notes: "Test notes", revision: 1, observations: []}; }
+
+Deno.test("Combined evidence action retries one request identity after an ambiguous failure", async () => {
+  const writes = [];
+  const run = {run_id: "queued-run", state: "queued", result: null, review: null};
+  const receipt = {request_id: "receipt", investigation: {...saved(), revision: 2}, run_id: run.run_id,
+    run_path: "/api/analyst/analysis-runs/queued-run"};
+  const workspace = new CatalogWorkspace(documentFixture(), async (path, options) => {
+    if (options.method === "POST") {
+      writes.push({path, body: JSON.parse(options.body)});
+      if (writes.length === 1) throw new TypeError("Connection lost after server commit");
+      return response({...receipt, request_id: writes[0].body.request_id});
+    }
+    if (path === receipt.run_path) return response(run);
+    return response(path.includes("analysis-runs?") ? [] : {items: [], total: 0});
+  });
+  workspace.role = "analyst";
+  workspace.showSaved(saved());
+  workspace.evidencePreview = {investigation_id: "opaque-id", revision: 1, preview_digest: "digest"};
+  workspace.evidenceSelection.add("new-scene");
+  workspace.element("evidence-note").value = " Accepted new input ";
+  await rejects(workspace.acceptAndAnalyze(), "Connection lost");
+  assert(workspace.pendingRefresh.requestID === writes[0].body.request_id);
+  await workspace.acceptAndAnalyze();
+  assert(writes.length === 2 && writes.every(call => call.path.endsWith("evidence-refresh-analysis")));
+  assert(writes[0].body.request_id === writes[1].body.request_id && writes[1].body.note === "Accepted new input");
+  assert(workspace.active.revision === 2 && workspace.activeRun.state === "queued");
+  assert(workspace.element("evidence-receipt").textContent.includes("Committed request"));
+  assert(workspace.pendingRefresh === null);
+});
+
+Deno.test("Combined action respects viewer controls and clears private retry state", () => {
+  const workspace = new CatalogWorkspace(documentFixture());
+  workspace.role = "viewer";
+  workspace.showSaved(saved());
+  workspace.evidencePreview = {revision: 1};
+  workspace.evidenceSelection.add("private-scene");
+  workspace.pendingRefresh = {requestID: "private-request", key: "private-intent"};
+  workspace.text("evidence-receipt", "private-request");
+  workspace.controls();
+  assert(workspace.element("evidence-analyze").disabled);
+  workspace.clear();
+  assert(workspace.pendingRefresh === null && workspace.element("evidence-receipt").textContent === "");
+});
+
+Deno.test("Evidence refresh binds preview revision and selected observations without queueing analysis", async () => {
+  const calls = [];
+  const preview = {investigation_id: "opaque-id", revision: 1, preview_digest: "preview-hash", candidates: [], excluded: {}, available_slots: 199, notice: "Metadata only"};
+  const workspace = new CatalogWorkspace(documentFixture(), async (path, options) => {
+    calls.push({path, options});
+    if (path.endsWith("evidence-preview")) return response(preview);
+    if (path.endsWith("evidence-refresh")) return response({...saved(), revision: 2});
+    return response(path.includes("analysis-runs") ? [] : {total: 0, items: []});
+  });
+  workspace.role = "analyst";
+  workspace.showSaved(saved());
+  await workspace.checkEvidence();
+  workspace.evidenceSelection.add("selected-observation");
+  workspace.element("evidence-note").value = "A newly available acquisition";
+  await workspace.acceptEvidence();
+  const writes = calls.filter(call => call.options.method === "POST");
+  assert(writes.length === 1 && writes[0].path.endsWith("evidence-refresh"));
+  const payload = JSON.parse(writes[0].options.body);
+  assert(payload.expected_revision === 1 && payload.preview_digest === "preview-hash");
+  assert(payload.scene_ids[0] === "selected-observation" && !Object.hasOwn(payload, "actor"));
+  assert(workspace.active.revision === 2 && workspace.evidencePreview === null && !workspace.evidenceSelection.size);
+});
+
+Deno.test("Evidence preview rejects stale investigation context and clears on access reset", async () => {
+  const workspace = new CatalogWorkspace(documentFixture(), async () => response({revision: 2}));
+  workspace.role = "viewer";
+  workspace.showSaved(saved());
+  await rejects(workspace.checkEvidence(), "Reopen");
+  workspace.evidencePreview = {revision: 1};
+  workspace.evidenceSelection.add("private-scene");
+  workspace.controls();
+  assert(workspace.element("evidence-accept").disabled);
+  workspace.clear();
+  assert(workspace.evidencePreview === null && !workspace.evidenceSelection.size);
+});
+
+Deno.test("Catalog run reviews bind the displayed result and revision; access reset clears evidence", async () => {
+  const calls = [];
+  const run = {run_id: "run-id", state: "complete", result_digest: "digest", review: {revision: 2}, result: {outcome: "UNCERTAIN", artifacts: []}};
+  const workspace = new CatalogWorkspace(documentFixture(), async (path, options) => {
+    calls.push({path, options});
+    return response(run);
+  });
+  workspace.role = "viewer";
+  workspace.showSaved(saved());
+  workspace.showRun(run);
+  workspace.controls();
+  assert(workspace.element("review-confirm").disabled);
+  assert(!workspace.element("run-export").disabled);
+  workspace.role = "analyst";
+  workspace.element("review-note").value = "Needs independent validation";
+  await workspace.reviewRun("uncertain");
+  const payload = JSON.parse(calls[0].options.body);
+  assert(payload.result_digest === "digest" && payload.expected_review_revision === 2);
+  assert(payload.decision === "uncertain" && !Object.hasOwn(payload, "actor"));
+  workspace.clear();
+  assert(workspace.activeRun === null && workspace.element("run-details").textContent === "");
+  assert(workspace.element("review-note").value === "" && workspace.element("review-confirm").disabled);
+});
+
+Deno.test("Switching investigations clears a previous run and exports explicitly pin no review", async () => {
+  const calls = [];
+  const workspace = new CatalogWorkspace(documentFixture(), async path => { calls.push(path); return response({}); });
+  workspace.showRun({run_id: "unreviewed", state: "complete", review: null, result: {artifacts: []}});
+  await workspace.exportRun();
+  assert(calls[0].endsWith("/export?review_revision=0"));
+  workspace.showSaved(saved("Another investigation"));
+  assert(workspace.activeRun === null && workspace.element("run-artifacts").children.length === 0);
+});
+
+Deno.test("Catalog validates AOIs and timezone-explicit search contracts", () => {
+  const input = {bbox: "72, 23, 73, 24", sensor: " Sentinel-2 ", start: "2025-01-01", end: "2025-02-01", synthetic: "all"};
+  const filters = filtersFrom(input);
+  assert(filters.synthetic === null && filters.sensor === "Sentinel-2" && filters.start.endsWith("Z"));
+  for (const change of [{bbox: "1,,2,3"}, {bbox: "179,-1,-179,1"}, {bbox: "x,1,2,3"}, {start: "2025-02-31"}, {end: "2024-01-01"}]) {
+    let failed = false;
+    try { filtersFrom({...input, ...change}); } catch { failed = true; }
+    assert(failed, JSON.stringify(change));
+  }
+});
+
+Deno.test("Catalog tokens stay on bounded authenticated requests including images", async () => {
+  const calls = [];
+  const workspace = new CatalogWorkspace(documentFixture(), async (path, options) => {
+    calls.push({path, options});
+    return path.endsWith("preview") ? new Response(new Uint8Array([1, 2, 3])) : response({total: 0});
+  });
+  workspace.token = "private";
+  await workspace.request("/api/analyst/catalog/search", "POST", {synthetic: false});
+  const image = await workspace.request("/api/analyst/catalog/scenes/one/preview", "GET", undefined, true);
+  assert(image.size === 3 && calls.every(call => call.options.headers.Authorization === "Bearer private"));
+  assert(calls[0].options.redirect === "error");
+  for (const path of ["https://evil.example", "//evil.example", "/api/analyst/../../secret", "/api/analyst/%2e%2e/secret", "/api/analyst/\\evil"]) {
+    await rejects(workspace.request(path), "Unexpected");
+  }
+  assert(calls.length === 2);
+});
+
+Deno.test("Catalog sign-out clears private state and prevents late response publication", async () => {
+  let complete;
+  const workspace = new CatalogWorkspace(documentFixture(), () => new Promise(resolve => { complete = resolve; }));
+  workspace.token = "tenant-a";
+  workspace.role = "analyst";
+  workspace.selection.add("private-scene");
+  workspace.showSaved(saved("Private title"));
+  workspace.imageURL = URL.createObjectURL(new Blob(["private"]));
+  const pending = workspace.request("/api/analyst/catalog/workspace");
+  workspace.clear();
+  complete(response({actor: "Old tenant"}));
+  assert((await rejects(pending, "Access changed")).name === "AbortError");
+  assert(workspace.token === "" && workspace.active === null && workspace.selection.size === 0);
+  assert(workspace.element("details").textContent === "" && workspace.element("title").value === "");
+  assert(workspace.element("save").disabled && workspace.element("preview").hidden && workspace.imageURL === null);
+});
+
+Deno.test("Catalog access expiry clears previously displayed evidence", async () => {
+  const workspace = new CatalogWorkspace(documentFixture(), async () => response({detail: "expired"}, 401));
+  workspace.role = "analyst";
+  workspace.showSaved(saved("Private"));
+  await workspace.run(() => workspace.request("/api/analyst/catalog/workspace"));
+  assert(workspace.role === null && workspace.active === null);
+  assert(workspace.element("status").textContent.includes("valid key"));
+});
+
+Deno.test("Catalog preserves a save identifier after ambiguous network failure", async () => {
+  const requests = [];
+  let fail = true;
+  const workspace = new CatalogWorkspace(documentFixture(), async (path, options) => {
+    if (options.method === "POST") {
+      requests.push(JSON.parse(options.body));
+      if (fail) { fail = false; throw new Error("connection lost"); }
+      return response(saved());
+    }
+    return response({items: [], total: 1});
+  });
+  workspace.selection.add("scene");
+  workspace.element("title").value = "Test";
+  workspace.element("notes").value = "Test notes";
+  await rejects(workspace.save(), "connection lost");
+  await workspace.save();
+  assert(requests[0].request_id === requests[1].request_id);
+  workspace.element("notes").value = "Changed";
+  await workspace.save();
+  assert(requests[2].request_id !== requests[1].request_id);
+});
+
+Deno.test("Catalog stale edits preserve the displayed revision and notes", async () => {
+  let request;
+  const workspace = new CatalogWorkspace(documentFixture(), async (path, options) => {
+    request = JSON.parse(options.body);
+    return response({detail: "stale"}, 409);
+  });
+  workspace.role = "analyst";
+  workspace.showSaved(saved());
+  workspace.element("notes").value = "Unsaved annotation";
+  await workspace.run(() => workspace.edit());
+  assert(request.expected_revision === 1 && workspace.active.revision === 1);
+  assert(workspace.element("notes").value === "Unsaved annotation");
+  assert(workspace.element("status").textContent.includes("Conflict"));
+});
+
+Deno.test("Catalog role controls and untrusted metadata use text-only rendering", () => {
+  const workspace = new CatalogWorkspace(documentFixture());
+  workspace.role = "viewer";
+  workspace.selection.add("scene");
+  workspace.showSaved(saved("<script>attack</script>"));
+  workspace.controls();
+  assert(workspace.element("save").disabled && workspace.element("edit").disabled);
+  assert(!workspace.element("search").disabled && !workspace.element("export").disabled);
+  workspace.renderObservations([{scene_id: "<img onerror=attack>", acquisition_time: "2025", sensor: "<iframe>", synthetic: true}]);
+  const row = workspace.element("results").children[0];
+  assert(row.children[0].textContent.includes("<img onerror=attack>"));
+  assert(workspace.element("current").textContent.includes("<script>attack</script>"));
+  workspace.role = "analyst";
+  workspace.controls();
+  assert(!workspace.element("save").disabled && !workspace.element("edit").disabled);
+  workspace.busy = true;
+  workspace.controls();
+  assert(workspace.element("save").disabled && workspace.element("export").disabled);
+});
+
+Deno.test("Catalog exports the displayed revision instead of a newer server revision", async () => {
+  let requested;
+  const workspace = new CatalogWorkspace(documentFixture(), async path => { requested = path; return response({investigation: saved()}); });
+  workspace.showSaved(saved());
+  await workspace.export();
+  assert(requested.endsWith("/opaque-id/export?revision=1"));
+  assert(workspace.document.body.children[0].download.endsWith("-r1.json"));
+  await new Promise(resolve => setTimeout(resolve, 1100));
+});
+
+Deno.test("Failed search and pagination retain the displayed query and selection", async () => {
+  const workspace = new CatalogWorkspace(documentFixture(), async () => response({detail: "unavailable"}, 503));
+  workspace.selection.add("already-selected");
+  const filters = {...workspace.filters, offset: 20, sensor: "new sensor"};
+  await rejects(workspace.search(filters, true), "503");
+  await rejects(workspace.savedList(20), "503");
+  assert(workspace.filters.offset === 0 && workspace.filters.sensor === undefined);
+  assert(workspace.savedOffset === 0 && workspace.selection.has("already-selected"));
+});
+
+Deno.test("Credential changes invalidate a response whose body is still pending", async () => {
+  let completeBody;
+  let bodyStarted;
+  const started = new Promise(resolve => { bodyStarted = resolve; });
+  const workspace = new CatalogWorkspace(documentFixture(), async () => ({status: 200, ok: true, json() {
+    bodyStarted();
+    return new Promise(resolve => { completeBody = resolve; });
+  }}));
+  const pending = workspace.request("/api/analyst/catalog/workspace");
+  await started;
+  workspace.clear();
+  completeBody({actor: "Old tenant"});
+  assert((await rejects(pending, "Access changed")).name === "AbortError");
+});
