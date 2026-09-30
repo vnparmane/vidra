@@ -7,6 +7,7 @@ import boto3
 import rasterio
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import create_engine, text
+from ..policy import requires, Role
 
 router = APIRouter(prefix="/observations", tags=["observations"])
 
@@ -28,6 +29,7 @@ def get_s3():
 
 
 @router.get("")
+@requires(Role.VIEWER)
 def list_observations(
     bbox: str | None = Query(None, description="minx,miny,maxx,maxy"),
     start: str | None = Query(None, description="ISO 8601 start date"),
@@ -101,6 +103,7 @@ def list_observations(
 
 
 @router.get("/{observation_id}")
+@requires(Role.VIEWER)
 def get_observation(observation_id: str):
     """Get a single observation by ID."""
     engine = get_engine()
@@ -139,6 +142,7 @@ def get_observation(observation_id: str):
 
 
 @router.get("/{observation_id}/asset/{band}")
+@requires(Role.VIEWER)
 def get_observation_asset(observation_id: str, band: str):
     """Stream a COG asset from MinIO."""
     engine = get_engine()
@@ -170,7 +174,7 @@ def get_observation_asset(observation_id: str, band: str):
     import hashlib
     actual_sha = hashlib.sha256(data).hexdigest()
     if actual_sha != expected_sha:
-        raise HTTPException(500, "Checksum mismatch — data corruption detected")
+        raise HTTPException(500, "Checksum mismatch â€” data corruption detected")
 
     from fastapi.responses import Response
     return Response(

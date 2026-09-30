@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
 from ...domain.models import StrictModel
+from ..policy import requires, Role
 
 
 router = APIRouter(prefix="/api/access", tags=["Tenant access keys"])
@@ -23,12 +24,14 @@ def context(request):
 
 
 @router.get("/keys")
+@requires(Role.ADMIN)
 def keys(request: Request):
     registry, tenant = context(request)
     return registry.list_keys(tenant)
 
 
 @router.post("/keys")
+@requires(Role.ADMIN)
 def issue(payload: KeyInput, request: Request):
     registry, tenant = context(request)
     try:
@@ -38,6 +41,7 @@ def issue(payload: KeyInput, request: Request):
 
 
 @router.post("/keys/{key_id}/revoke")
+@requires(Role.ADMIN)
 def revoke(key_id: str, request: Request):
     registry, tenant = context(request)
     try:

@@ -8,12 +8,14 @@ from ...domain.models import ReviewInput, SiteInput
 from ...services.knowledge import evidence_graph
 from ...services.search import parse_query
 from ..dependencies import get_store
+from ..policy import requires, Role
 
 
 router = APIRouter(prefix="/api/events", tags=["Event investigation"])
 
 
 @router.get("")
+@requires(Role.VIEWER)
 def events(q: str = Query(default="", max_length=300), site_id: str | None = None,
            event_type: Literal["built_up_signal", "vegetation_loss"] | None = None,
            status: Literal["confirmed", "review", "contradicted", "reviewed", "rejected", "withdrawn"] | None = None,
@@ -42,11 +44,13 @@ def events(q: str = Query(default="", max_length=300), site_id: str | None = Non
 
 
 @router.get("/{event_id}")
+@requires(Role.VIEWER)
 def event(event_id: str, store=Depends(get_store)):
     return store.event(event_id)
 
 
 @router.get("/{event_id}/export")
+@requires(Role.VIEWER)
 def export(event_id: str, store=Depends(get_store)):
     event = store.event(event_id)
     feature = {"type": "Feature", "id": event_id, "geometry": event.pop("geometry"), "properties": event}
@@ -55,21 +59,25 @@ def export(event_id: str, store=Depends(get_store)):
 
 
 @router.get("/{event_id}/history")
+@requires(Role.VIEWER)
 def history(event_id: str, store=Depends(get_store)):
     return store.event_repository.history(event_id)
 
 
 @router.get("/{event_id}/history/{version_id}")
+@requires(Role.VIEWER)
 def version(event_id: str, version_id: int, store=Depends(get_store)):
     return store.event_repository.version(event_id, version_id)
 
 
 @router.get("/{event_id}/graph")
+@requires(Role.VIEWER)
 def graph(event_id: str, store=Depends(get_store)):
     return evidence_graph(store.event(event_id))
 
 
 @router.post("/{event_id}/reviews")
+@requires(Role.ANALYST)
 def review(event_id: str, payload: ReviewInput, request: Request, store=Depends(get_store)):
     if request.state.actor:
         payload = payload.model_copy(update={"reviewer": request.state.actor})

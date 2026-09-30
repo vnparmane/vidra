@@ -15,6 +15,7 @@ from ...production.learning import ModelRegistry, TrainingInput, predict, train_
 from ...production.retrieval import QueryPlanner
 from ...production.verification import change_objects, seasonal_anomaly
 from ..dependencies import get_store
+from ..policy import requires, Role
 
 
 router = APIRouter(prefix="/api/research", tags=["Experimental analysis"])
@@ -44,6 +45,7 @@ class ApprovedPlan(StrictModel):
 
 
 @router.post("/models/train")
+@requires(Role.ADMIN)
 def train(payload: TrainingInput, store=Depends(get_store)):
     if not training_slot.acquire(blocking=False):
         raise HTTPException(429, "Training capacity occupied; retry later")
@@ -60,6 +62,7 @@ def train(payload: TrainingInput, store=Depends(get_store)):
 
 
 @router.get("/models/{model_id}")
+@requires(Role.VIEWER)
 def model(model_id: str, store=Depends(get_store)):
     try:
         return ModelRegistry(store.root).load(model_id)
@@ -70,6 +73,7 @@ def model(model_id: str, store=Depends(get_store)):
 
 
 @router.post("/models/{model_id}/compare")
+@requires(Role.ANALYST)
 def compare(model_id: str, payload: PairInput, store=Depends(get_store)):
     artifact = model(model_id, store)
     before = store.catalog.scene(payload.before_scene)
@@ -94,6 +98,7 @@ def compare(model_id: str, payload: PairInput, store=Depends(get_store)):
 
 
 @router.post("/seasonal")
+@requires(Role.ANALYST)
 def seasonal(payload: SeasonalInput):
     try:
         return seasonal_anomaly(payload.dates, payload.values, payload.target_date, payload.target_value)
@@ -102,6 +107,7 @@ def seasonal(payload: SeasonalInput):
 
 
 @router.post("/query-plan")
+@requires(Role.ANALYST)
 def plan(payload: QuestionInput, request: Request):
     planner = getattr(request.app.state, "query_planner", None) or QueryPlanner()
     try:
@@ -113,6 +119,7 @@ def plan(payload: QuestionInput, request: Request):
 
 
 @router.post("/query-plan/execute")
+@requires(Role.ANALYST)
 def execute(payload: ApprovedPlan, store=Depends(get_store)):
     try:
         return QueryPlanner().execute(store, payload.filters, approved=payload.approved)
@@ -126,6 +133,7 @@ class SemanticInput(DiscoveryInput):
 
 
 @router.post("/semantic")
+@requires(Role.ANALYST)
 def semantic_search(payload: SemanticInput, request: Request):
     service = request.app.state.semantic
     if service is None:
