@@ -1123,7 +1123,7 @@ The backend serves **vanilla JavaScript** assets for the dashboard from `earthwa
 └──────────────────────────────────────────────┘
 ```
 
-**Deploy configs:** `deploy/compose.services.yaml`, `deploy/compose.ingest.yaml`
+**Deploy configs:** `deploy/compose.services.yaml`
 
 ### Network Requirements
 - Backend binds to **127.0.0.1 only** (localhost only by design)

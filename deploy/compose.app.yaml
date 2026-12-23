@@ -1,0 +1,83 @@
+name: earthwatch-app
+
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      EARTHWATCH_DATA: /data
+      EARTHWATCH_HOST: 0.0.0.0
+      EARTHWATCH_FORWARDED_ALLOW_IPS: "*"
+      EARTHWATCH_MODE: ${EARTHWATCH_MODE:-local}
+      EARTHWATCH_CATALOG_BACKEND: ${EARTHWATCH_CATALOG_BACKEND:-local}
+      EARTHWATCH_POSTGRES_DSN: ${EARTHWATCH_POSTGRES_DSN:-}
+      EARTHWATCH_S3_BUCKET: ${EARTHWATCH_S3_BUCKET:-}
+      EARTHWATCH_S3_ENDPOINT_URL: ${EARTHWATCH_S3_ENDPOINT_URL:-}
+      EARTHWATCH_QDRANT_URL: ${EARTHWATCH_QDRANT_URL:-}
+      EARTHWATCH_QDRANT_API_KEY: ${EARTHWATCH_QDRANT_API_KEY:-}
+      EARTHWATCH_EMBEDDING_URL: ${EARTHWATCH_EMBEDDING_URL:-}
+      EARTHWATCH_EMBEDDING_API_KEY: ${EARTHWATCH_EMBEDDING_API_KEY:-}
+      EARTHWATCH_API_KEYS: ${EARTHWATCH_API_KEYS:?Supply JSON API keys before starting}
+      EARTHWATCH_ALLOWED_HOSTS: ${EARTHWATCH_ALLOWED_HOSTS:?Supply public domain hostnames}
+      EARTHWATCH_ALLOWED_ORIGINS: ${EARTHWATCH_ALLOWED_ORIGINS:?Supply public frontend origins}
+    volumes:
+      - earthwatch_data:/data
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/capabilities', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../earthwatch-web
+      dockerfile: Dockerfile
+      args:
+        EARTHWATCH_BACKEND_URL: http://backend:8000
+    environment:
+      EARTHWATCH_BACKEND_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      EARTHWATCH_DOMAIN: ${EARTHWATCH_DOMAIN:?Supply public domain name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "caddy", "version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  earthwatch_data:
+  caddy_data:
+  caddy_config:
