@@ -253,7 +253,8 @@ def test_opt_in_remote_api_uses_authenticated_tenant_without_local_fallback(work
     workspaces = PostgisCatalogWorkspaces(PostgisCatalog(connect=lambda: connection), "fixture-bucket", object_client=MemoryObjects())
     with pytest.raises(ValueError, match="tenant authentication"):
         create_app(workspace + "/invalid", watch=False, catalog_workspaces=workspaces)
-    with TestClient(create_app(workspace + "/system", watch=False, tenancy=manager, catalog_workspaces=workspaces)) as client:
+    from earthwatch.config import Settings
+    with TestClient(create_app(settings=Settings(data_dir=workspace + "/system", watch=False, enable_demo_routes=True), tenancy=manager, catalog_workspaces=workspaces)) as client:
         assert client.get("/api/analyst/catalog/workspace").status_code == 401
         headers = {"Authorization": "Bearer " + token}
         metadata = client.get("/api/analyst/catalog/workspace", headers=headers).json()

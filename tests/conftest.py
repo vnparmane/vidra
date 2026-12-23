@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from earthwatch.config import Settings
 from earthwatch.main import create_app
 
 
@@ -17,7 +18,8 @@ def workspace():
 
 @pytest.fixture
 def client(workspace):
-    with TestClient(create_app(workspace, watch=False)) as connection:
+    settings = Settings(data_dir=workspace, watch=False, allow_insecure_local_dev=True, enable_demo_routes=True)
+    with TestClient(create_app(settings=settings)) as connection:
         yield connection
 
 

@@ -279,7 +279,7 @@ def test_repository_factory_is_used_without_replacing_mock_backend(workspace):
         built.append(repository)
         return repository
 
-    with TestClient(create_app(workspace, watch=False, analyst_repository_factory=factory)) as client:
+    with TestClient(create_app(settings=Settings(data_dir=workspace, watch=False, allow_insecure_local_dev=True, enable_demo_routes=True), analyst_repository_factory=factory)) as client:
         assert client.app.state.store.analyst_repository is built[0]
         assert client.post(BASE + "/catalog/search", json={}).json()["items"] == []
         assert client.post(BASE + "/search", json={}).json()["total"] == 4

@@ -54,7 +54,9 @@ def test_provider_and_analyzer_are_injectable(workspace):
         def analyze(self, site, scenes):
             return [], []
 
-    with TestClient(create_app(workspace, watch=False, provider=FakeProvider(), analyzer=EmptyAnalyzer())) as client:
+    from earthwatch.config import Settings
+    settings = Settings(data_dir=workspace, watch=False, allow_insecure_local_dev=True, enable_demo_routes=True)
+    with TestClient(create_app(settings=settings, provider=FakeProvider(), analyzer=EmptyAnalyzer())) as client:
         response = client.post('/api/discover', json={'name': 'adapter', 'bbox': [1, 1, 2, 2],
                                                     'start': '2025-01-01T00:00:00Z', 'end': '2025-02-01T00:00:00Z'})
         assert response.json()['name'] == 'adapter'

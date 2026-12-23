@@ -138,7 +138,7 @@ def test_provenance_is_complete_for_fixture_and_export_consistent(client):
 
 def test_read_only_role_can_search_but_cannot_review_or_simulate(workspace):
     tokens = {role: role.ljust(40, "_") for role in ("viewer", "analyst", "admin")}
-    settings = Settings(data_dir=workspace, watch=False, principals=tuple(Principal(name=role, role=role, token=token) for role, token in tokens.items()))
+    settings = Settings(data_dir=workspace, watch=False, enable_demo_routes=True, principals=tuple(Principal(name=role, role=role, token=token) for role, token in tokens.items()))
     with TestClient(create_app(settings=settings)) as client:
         assert client.get("/analyst").status_code == 200
         assert client.get(BASE + "/workspace").status_code == 401
@@ -158,7 +158,7 @@ def test_mock_state_is_tenant_scoped_and_resets_on_restart(workspace):
     manager = TenantManager(Path(workspace) / "tenants", watch=False)
     first = manager.identities.provision("alpha", "Alpha owner")
     second = manager.identities.provision("beta", "Beta owner")
-    with TestClient(create_app(Path(workspace) / "system", watch=False, tenancy=manager)) as client:
+    with TestClient(create_app(settings=Settings(data_dir=str(Path(workspace) / "system"), watch=False, enable_demo_routes=True), tenancy=manager)) as client:
         headers = {"Authorization": "Bearer " + first["token"]}
         event = client.get(BASE + "/events/demo-riverbend", headers=headers).json()["event"]
         client.post(BASE + "/events/demo-riverbend/reviews", headers=headers, json={"decision": "accept", "note": "Tenant-specific note", "evidence_revision": event["evidence_revision"]})
@@ -166,7 +166,7 @@ def test_mock_state_is_tenant_scoped_and_resets_on_restart(workspace):
         assert private["review"]["note"] == "Tenant-specific note"
         other = client.get(BASE + "/events/demo-riverbend", headers={"Authorization": "Bearer " + second["token"]}).json()
         assert other["review"] is None and other["event"]["review_status"] == "unreviewed"
-    with TestClient(create_app(Path(workspace) / "standalone", watch=False)) as client:
+    with TestClient(create_app(settings=Settings(data_dir=str(Path(workspace) / "standalone"), watch=False, allow_insecure_local_dev=True, enable_demo_routes=True))) as client:
         assert client.get(BASE + "/events/demo-riverbend").json()["review"] is None
 
 

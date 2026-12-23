@@ -47,7 +47,8 @@ def test_tenant_end_to_end_isolation_roles_key_lifecycle_and_restart(workspace):
     manager = TenantManager(root / "runtime", watch=False)
     first = manager.identities.provision("alpha", "Owner A")
     second = manager.identities.provision("beta", "Owner B")
-    with TestClient(create_app(root / "system", watch=False, tenancy=manager)) as client:
+    from earthwatch.config import Settings
+    with TestClient(create_app(settings=Settings(data_dir=str(root / "system"), watch=False, enable_demo_routes=True), tenancy=manager)) as client:
         assert client.get("/api/capabilities").json()["auth_required"]
         assert client.get("/api/sites").status_code == 401
         assert client.post("/api/demo", headers=authorization(first["token"])).status_code == 200

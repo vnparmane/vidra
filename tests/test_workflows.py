@@ -103,7 +103,7 @@ def test_expired_leases_stop_at_maximum_attempts(client, site):
 
 
 def test_worker_processes_inbox_without_manual_endpoint(workspace):
-    settings = Settings(data_dir=workspace, watch=True, poll_seconds=.05)
+    settings = Settings(data_dir=workspace, watch=True, poll_seconds=.05, allow_insecure_local_dev=True)
     with TestClient(create_app(settings=settings)) as client:
         site = client.post('/api/sites', json={'name': 'worker', 'bbox': [1, 1, 2, 2]}).json()
         temporary = Path(workspace) / 'inbox' / 'input.partial'
@@ -224,3 +224,167 @@ def test_provider_size_and_redirect_limits(client):
     assert client.post('/api/discover', json=payload).status_code == 502
     client.app.state.provider = EarthSearchProvider(transport=httpx.MockTransport(lambda request: httpx.Response(302, headers={'location': 'http://internal.example'})))
     assert client.post('/api/discover', json=payload).status_code == 502
+
+
+def test_public_host_and_origin_configuration(workspace, monkeypatch):
+    monkeypatch.setenv('EARTHWATCH_API_KEYS', json.dumps([{'name': 'Admin', 'role': 'admin', 'token': 'a' * 40}]))
+    monkeypatch.setenv('EARTHWATCH_ENABLE_DEMO', '1')
+    monkeypatch.setenv('EARTHWATCH_ALLOWED_HOSTS', 'app.example.com')
+    monkeypatch.setenv('EARTHWATCH_ALLOWED_ORIGINS', 'https://app.example.com')
+    with TestClient(create_app(workspace, watch=False), base_url='https://app.example.com') as client:
+        assert client.get('/api/health', headers={'Authorization': 'Bearer ' + 'a' * 40}).status_code == 200
+        assert client.post('/api/demo', headers={'Authorization': 'Bearer ' + 'a' * 40, 'Origin': 'https://app.example.com'}).status_code == 200
+        assert client.post('/api/demo', headers={'Authorization': 'Bearer ' + 'a' * 40, 'Origin': 'https://evil.example'}).status_code == 403
+        assert client.get('/api/health', headers={'Authorization': 'Bearer ' + 'a' * 40, 'Host': 'evil.example'}).status_code == 400
+
+
+def test_processor_manifest_works_outside_repo_root(tmp_path, monkeypatch):
+    from earthwatch.services.analyst.processing import processor_manifest
+    monkeypatch.chdir(tmp_path)
+    manifest = processor_manifest()
+    assert len(manifest['code_digest']) == 64
+
+
+def test_absolute_data_dir_supported_for_operator_root(tmp_path):
+    from earthwatch.common import relative_path
+    absolute_root = str(tmp_path / 'mounted-data')
+    settings = Settings(data_dir=absolute_root, watch=False, allow_insecure_local_dev=True)
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get('/api/health').status_code == 200
+    with pytest.raises(ValueError):
+        relative_path(absolute_root)
+
+
+def test_worker_processes_queued_analysis_runs(workspace):
+    from uuid import uuid4
+    settings = Settings(data_dir=workspace, watch=True, poll_seconds=.05, allow_insecure_local_dev=True)
+    with TestClient(create_app(settings=settings)) as client:
+        site = client.post('/api/sites', json={'name': 'worker-analysis', 'bbox': [1, 1, 2, 2]}).json()
+        scene = client.post('/api/scenes', json=scene_payload(site, 0, size=8)).json()['scene']
+        inv = client.post('/api/analyst/investigations', json={
+            'request_id': str(uuid4()),
+            'title': 'Worker analysis',
+            'notes': 'Automated worker test',
+            'scene_ids': [scene['scene_id']],
+        })
+        assert inv.status_code == 201
+        inv_data = inv.json()
+        run = client.post(
+            f"/api/analyst/investigations/{inv_data['investigation_id']}/analysis-runs",
+            json={'investigation_revision': inv_data['revision']},
+        )
+        assert run.status_code == 202
+        run_id = run.json()['run_id']
+        deadline = time.monotonic() + 5
+        state = None
+        while time.monotonic() < deadline:
+            state = client.get(f'/api/analyst/analysis-runs/{run_id}').json()['state']
+            if state == 'complete':
+                break
+            time.sleep(0.05)
+        assert state == 'complete'
+        assert client.get('/api/health').json()['worker']['analysis_last_success'] is not None
+
+
+def test_sentinel2_discovery_uses_earth_search_v1_assets():
+    from earthwatch.production.ingest import discover_scenes
+    stac_response = {
+        'type': 'FeatureCollection',
+        'features': [
+            {
+                'id': 'S2A_MISSING_SWIR',
+                'bbox': [77.5, 12.9, 77.6, 13.0],
+                'properties': {'datetime': '2024-02-01T05:00:00Z', 'eo:cloud_cover': 5.0},
+                'assets': {
+                    'red': {'href': 'https://example.com/red.tif'},
+                    'green': {'href': 'https://example.com/green.tif'},
+                    'nir': {'href': 'https://example.com/nir.tif'},
+                    'scl': {'href': 'https://example.com/scl.tif'},
+                },
+            },
+            {
+                'id': 'S2A_VALID',
+                'bbox': [77.5, 12.9, 77.6, 13.0],
+                'properties': {'datetime': '2024-02-10T05:00:00Z', 'eo:cloud_cover': 3.0},
+                'assets': {
+                    'red': {'href': 'https://example.com/red.tif'},
+                    'green': {'href': 'https://example.com/green.tif'},
+                    'nir': {'href': 'https://example.com/nir.tif'},
+                    'swir16': {'href': 'https://example.com/swir16.tif'},
+                    'scl': {'href': 'https://example.com/scl.tif'},
+                },
+            },
+        ],
+    }
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=stac_response))
+    candidates = discover_scenes([77.5, 12.9, 77.6, 13.0], '2024-01-01T00:00:00Z', '2024-03-01T00:00:00Z', transport=transport)
+    assert [c.scene_id for c in candidates] == ['S2A_VALID']
+    assert set(candidates[0].assets) == {'red', 'green', 'nir', 'swir', 'scl'}
+
+
+def test_value_error_http_mapping(client, site):
+    invalid_kind = client.get('/api/analyst/analysis-runs/missing/artifacts/0?kind=invalid')
+    assert invalid_kind.status_code == 422
+
+    with patch.object(client.app.state.store.queue, 'enqueue', side_effect=ValueError("Serialized scene exceeds the queue's 4 MiB limit")):
+        too_large = client.post('/api/scenes/queue', json=scene_payload(site, 0, size=8))
+    assert too_large.status_code == 413
+
+    with patch.object(client.app.state.store.analysis_runs, 'request', side_effect=ValueError('Analysis requires checksum-pinned input rasters')):
+        unpinned = client.post('/api/analyst/investigations/inv-1/analysis-runs', json={'investigation_revision': 1})
+    assert unpinned.status_code == 422
+
+
+def test_queue_claim_and_finish_acquire_database_lock(client, site):
+    store = client.app.state.store
+    payload = SceneInput.model_validate(scene_payload(site, 0, size=8))
+    store.queue.enqueue(payload)
+    events = []
+
+    class TrackingLock:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __enter__(self):
+            events.append('enter')
+            return self.inner.__enter__()
+
+        def __exit__(self, *args):
+            events.append('exit')
+            return self.inner.__exit__(*args)
+
+    store.database.lock = TrackingLock(store.database.lock)
+    task = store.queue_repository.claim()
+    assert task is not None
+    assert events == ['enter', 'exit']
+    events.clear()
+    store.queue_repository.finish(task, result={'ok': True})
+    assert events == ['enter', 'exit']
+
+
+def test_temporal_selection_sorts_by_parsed_datetime():
+    from earthwatch.services.timeline import temporal_selection
+
+    scenes = [
+        {'scene_id': 'later-utc', 'acquired_at': '2025-01-10T10:00:00+00:00'},
+        {'scene_id': 'earlier-offset', 'acquired_at': '2025-01-10T10:00:01+02:00'},
+    ]
+    ordered = temporal_selection(scenes, 'all')
+    assert [scene['scene_id'] for scene in ordered] == ['earlier-offset', 'later-utc']
+
+
+def test_resource_budget_accepts_absolute_path(tmp_path):
+    from earthwatch.production.operations import ResourceBudget
+
+    budget = ResourceBudget(tmp_path / 'control', daily_units=100, clock=lambda: 120.0)
+    assert budget.reserve('local', 'op1', 25)['remaining'] == 75
+
+
+def test_research_compare_parses_timestamps(client, site):
+    store = client.app.state.store
+    with patch.object(store.catalog, 'scene', side_effect=[
+        {'scene_id': 'b', 'site_id': site['site_id'], 'acquired_at': '2025-01-10T10:00:00+00:00', 'synthetic': True},
+        {'scene_id': 'a', 'site_id': site['site_id'], 'acquired_at': '2025-01-10T10:00:01+02:00', 'synthetic': True},
+    ]), patch('earthwatch.api.routes.research.ModelRegistry.load', return_value={'synthetic': True}):
+        response = client.post('/api/research/models/m1/compare', json={'before_scene': 'b', 'after_scene': 'a'})
+    assert response.status_code == 422
