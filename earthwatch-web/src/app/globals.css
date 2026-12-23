@@ -1,25 +1,51 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --surface-container-lowest: #0b0f14;
-    --surface-container-low: #121820;
-    --surface-container: #18202a;
-    --surface-container-high: #222c38;
-    --surface-container-highest: #2d3846;
-    --on-surface: #f1f5f9;
-    --on-surface-variant: #94a3b8;
-    --outline: #64748b;
-    --primary: #38bdf8;
-    --primary-container: #0369a1;
-    --on-primary: #0f172a;
-    --tertiary: #34d399;
-    --error: #ef4444;
-  }
+:root {
+  --surface-container-lowest: #0b0f14;
+  --surface-container-low: #121820;
+  --surface-container: #18202a;
+  --surface-container-high: #222c38;
+  --surface-container-highest: #2d3846;
+  --on-surface: #f1f5f9;
+  --on-surface-variant: #94a3b8;
+  --outline: #64748b;
+  --outline-variant: #334155;
+  --primary: #38bdf8;
+  --primary-container: #0369a1;
+  --on-primary: #0f172a;
+  --on-primary-container: #e0f2fe;
+  --tertiary: #34d399;
+  --on-tertiary: #064e3b;
+  --error: #ef4444;
+  --error-container: #7f1d1d;
+  --on-error-container: #fee2e2;
+}
+
+@theme inline {
+  --color-surface-container-lowest: var(--surface-container-lowest);
+  --color-surface-container-low: var(--surface-container-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-container-high: var(--surface-container-high);
+  --color-surface-container-highest: var(--surface-container-highest);
+  --color-on-surface: var(--on-surface);
+  --color-on-surface-variant: var(--on-surface-variant);
+  --color-outline: var(--outline);
+  --color-outline-variant: var(--outline-variant);
+  --color-primary: var(--primary);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary: var(--on-primary);
+  --color-on-primary-container: var(--on-primary-container);
+  --color-tertiary: var(--tertiary);
+  --color-on-tertiary: var(--on-tertiary);
+  --color-error: var(--error);
+  --color-error-container: var(--error-container);
+  --color-on-error-container: var(--on-error-container);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 body {
   background-color: var(--surface-container-lowest);
   color: var(--on-surface);
-  font-family: 'Geist', sans-serif;
+  font-family: var(--font-sans);
 }

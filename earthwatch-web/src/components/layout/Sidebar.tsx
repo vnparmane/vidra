@@ -1,6 +1,7 @@
 'use client';
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Icon } from "@/components/ui/Icon";
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -16,26 +17,22 @@ export function Sidebar() {
         <div className="flex flex-col gap-1">
           <span className="px-3 py-1 text-[10px] text-outline tracking-wider uppercase font-semibold">Workflows</span>
           <Link href="/search" className={linkClass('/search')}>
-            <span className="material-symbols-outlined text-[18px]">travel_explore</span>
+            <Icon name="travel_explore" size={18} />
             <span>Search & Discovery</span>
           </Link>
           <Link href="/review" className={linkClass('/review')}>
-            <span className="material-symbols-outlined text-[18px]">fact_check</span>
+            <Icon name="fact_check" size={18} />
             <span>Review Queue</span>
-          </Link>
-          <Link href="/lineage" className={linkClass('/lineage')}>
-            <span className="material-symbols-outlined text-[18px]">schema</span>
-            <span>Lineage & Provenance</span>
           </Link>
         </div>
         <div className="flex flex-col gap-1">
           <span className="px-3 py-1 text-[10px] text-outline tracking-wider uppercase font-semibold">Pipeline & Data</span>
           <Link href="/catalog" className={linkClass('/catalog')}>
-            <span className="material-symbols-outlined text-[18px]">layers</span>
+            <Icon name="layers" size={18} />
             <span>Catalog & Ingestion</span>
           </Link>
           <Link href="/jobs" className={linkClass('/jobs')}>
-            <span className="material-symbols-outlined text-[18px]">sync_saved_locally</span>
+            <Icon name="sync_saved_locally" size={18} />
             <span>Processing Jobs</span>
           </Link>
         </div>

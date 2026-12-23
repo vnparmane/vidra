@@ -1,5 +1,6 @@
 'use client';
-import { useState, useRef } from 'interface' in globalThis ? {} : { useState, useRef };
+import { useState, useRef } from 'react';
+import { Icon } from '@/components/ui/Icon';
 
 interface SwipeSliderProps {
   beforeImgSrc: string;
@@ -42,8 +43,8 @@ export function SwipeSlider({ beforeImgSrc, afterImgSrc, beforeLabel, afterLabel
       onMouseMove={(e) => handlePointerMove(e.clientX)}
       onMouseUp={handlePointerUp}
       onMouseLeave={handlePointerUp}
-      onTouchStart={(e) => handlePointerDown(e.touches[0].clientX)}
-      onTouchMove={(e) => handlePointerMove(e.touches[0].clientX)}
+      onTouchStart={(e) => { if (e.touches.length > 0) handlePointerDown(e.touches[0].clientX); }}
+      onTouchMove={(e) => { if (e.touches.length > 0) handlePointerMove(e.touches[0].clientX); }}
       onTouchEnd={handlePointerUp}
     >
       {/* BASELINE LAYER */}
@@ -73,7 +74,7 @@ export function SwipeSlider({ beforeImgSrc, afterImgSrc, beforeLabel, afterLabel
       <div className="absolute top-0 bottom-0 z-20 pointer-events-none" style={{ left: `${positionPct}%` }}>
         <div className="w-0.5 h-full bg-primary-container relative flex items-center justify-center">
           <div className="w-6 h-10 -ml-[11px] bg-surface-container-low text-primary rounded shadow-xl flex items-center justify-center pointer-events-auto cursor-ew-resize">
-            <span className="material-symbols-outlined text-[16px]">drag_indicator</span>
+            <Icon name="drag_indicator" size={16} />
           </div>
         </div>
       </div>
