@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..common import fingerprint
+from ..domain.errors import BackendUnavailable, Conflict, IntegrityFailure, NotFound
 from ..domain.models import SiteInput
 from .contracts import SceneRecord, TileRecord, identifier
 
@@ -34,9 +35,14 @@ class PostgisCatalog:
     @contextmanager
     def transaction(self, tenant):
         identifier(tenant)
-        with self.connect() as connection:
-            connection.execute("SELECT set_config('earthwatch.tenant',%s,true)", (tenant,))
-            yield connection
+        try:
+            with self.connect() as connection:
+                connection.execute("SELECT set_config('earthwatch.tenant',%s,true)", (tenant,))
+                yield connection
+        except (ValueError, RuntimeError, Conflict, NotFound, IntegrityFailure):
+            raise
+        except Exception as error:
+            raise BackendUnavailable("PostGIS catalog operation failed") from error
 
     def put_scene(self, tenant, scene):
         scene = SceneRecord.model_validate(scene)

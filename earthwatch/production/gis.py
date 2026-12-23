@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..common import relative_path
+from ..common import data_path
 from ..domain.models import SceneInput, SiteInput
 
 
@@ -109,8 +109,8 @@ class CogPreprocessor:
         transform = from_bounds(*bbox, width=shape[1], height=shape[0])
         provenance = []
 
-        def read(path, categorical=False):
-            path = relative_path(path)
+        def read(path):
+            path = data_path(path)
             with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_CACHEMAX=64):
                 with rasterio.open(path, driver="GTiff") as dataset:
                     if dataset.crs is None or dataset.count != 1:
@@ -123,11 +123,11 @@ class CogPreprocessor:
                         array = warped.read(1, masked=True)
                         return array.filled(np.nan), ~np.ma.getmaskarray(array)
 
-        quality, quality_valid = read(qa_path, True)
+        quality, quality_valid = read(qa_path)
         quality_valid &= np.isfinite(quality)
         saturation = None
         if saturation_path is not None:
-            saturation, saturation_valid = read(saturation_path, True)
+            saturation, saturation_valid = read(saturation_path)
             quality_valid &= saturation_valid & np.isfinite(saturation)
             saturation = np.nan_to_num(saturation, nan=65535).astype(np.uint32)
         valid = quality_valid & decode_quality(np.nan_to_num(quality, nan=0).astype(np.uint32), qa_scheme, saturation)

@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 import platform
 
@@ -13,17 +14,24 @@ from ...domain.series import group_identity
 from ...domain.spectral import summarize
 
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 PROCESSOR_FILES = ("earthwatch/services/analyst/processing.py", "earthwatch/domain/pipeline.py",
                    "earthwatch/domain/detection.py", "earthwatch/domain/policy.py", "earthwatch/domain/series.py",
                    "earthwatch/domain/spectral.py", "earthwatch/domain/geometry.py", "earthwatch/storage/analysis_artifacts.py",
                    "earthwatch/common.py", "earthwatch/storage/local.py")
 
 
-def processor_manifest():
+@lru_cache(maxsize=1)
+def _cached_processor_manifest():
     return {"processor": VERSION, "policy": deepcopy(POLICY), "model_id": None, "confidence_calibrated": False,
             "runtime": {"python": platform.python_version(), "numpy": np.__version__},
             "input_contract": "checksum-pinned-optical-prepared-grid-v1", "independent_validation": "unavailable",
-            "code_digest": fingerprint({path: file_digest(Path(path)) for path in PROCESSOR_FILES})}
+            "code_digest": fingerprint({path: file_digest(REPO_ROOT / path) for path in PROCESSOR_FILES})}
+
+
+def processor_manifest():
+    return deepcopy(_cached_processor_manifest())
 
 
 def process_snapshot(snapshot, storage, artifacts, heartbeat):

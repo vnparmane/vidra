@@ -11,11 +11,12 @@ from .geometry import mask_bbox, polygon
 
 
 def analyze(site, scenes):
-    scenes = sorted(scenes, key=lambda scene: scene["acquired_at"])
+    scenes = sorted(scenes, key=lambda scene: datetime.fromisoformat(scene["acquired_at"]))
     baseline, baseline_scenes = baseline_for(scenes)
     if baseline is None:
         return [], []
-    later = [scene for scene in scenes if scene["acquired_at"] > baseline_scenes[-1]["acquired_at"]]
+    baseline_end = datetime.fromisoformat(baseline_scenes[-1]["acquired_at"])
+    later = [scene for scene in scenes if datetime.fromisoformat(scene["acquired_at"]) > baseline_end]
     candidates, events = [], []
     for kind in ("built_up_signal", "vegetation_loss"):
         reference = None
@@ -72,7 +73,9 @@ def analyze(site, scenes):
                        "last_observed": evidence[-1]["timestamp"],
                        "confirming_dates": len(confirmation_dates), "duration_days": duration,
                        "persistence": persistence, "confidence": None, "machine_status": status,
-                       "status": status, "synthetic": scenes[0]["synthetic"],
+                       "status": status, "classification": "unvalidated_candidate",
+                       "validation_notice": "Heuristic spectral threshold candidate; precision/recall not calibrated on independent labelled sites.",
+                       "synthetic": scenes[0]["synthetic"],
                        "baseline_scene_ids": [scene["scene_id"] for scene in baseline_scenes],
                        "evidence": evidence, "revision": revision, "policy": POLICY,
                        "review": None, "review_stale": False})

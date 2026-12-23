@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -10,6 +11,8 @@ import httpx
 from ..common import fingerprint, relative_path
 from .contracts import identifier
 from .database import sqlite_connection
+
+logger = logging.getLogger(__name__)
 
 
 class WebhookOutbox:
@@ -106,8 +109,8 @@ class WebhookOutbox:
             with httpx.Client(transport=self.transport, timeout=20, follow_redirects=False) as client:
                 with client.stream("POST", self.endpoint, content=body, headers=headers) as response:
                     code = response.status_code
-        except httpx.HTTPError:
-            pass
+        except httpx.HTTPError as error:
+            logger.warning("Webhook delivery failed for %s: %s", row["delivery_id"], type(error).__name__)
         success = code is not None and 200 <= code < 300
         retryable = code is None or code in {408, 425, 429} or code >= 500
         attempts = row["attempts"] + 1

@@ -34,7 +34,7 @@ class QueueRepository:
             return {**self._public(row), "duplicate": False}
 
     def claim(self):
-        with self.database.connect(write=True) as connection:
+        with self.database.lock, self.database.connect(write=True) as connection:
             current = self.clock()
             connection.execute("""UPDATE queue SET state='failed', lease_until=NULL, lease_token=NULL,
                 last_error='Worker lease expired after maximum attempts', updated_at=?
@@ -54,7 +54,7 @@ class QueueRepository:
             return dict(connection.execute("SELECT * FROM queue WHERE task_id=?", (row["task_id"],)).fetchone())
 
     def finish(self, task, result=None, error=None, permanent=False):
-        with self.database.connect(write=True) as connection:
+        with self.database.lock, self.database.connect(write=True) as connection:
             failed = error is not None
             state = "failed" if failed and (permanent or task["attempts"] >= self.settings.max_attempts) else "retry" if failed else "completed"
             delay = min(3600, self.settings.retry_seconds * 2 ** (task["attempts"] - 1))

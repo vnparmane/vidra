@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ..common import relative_path
+from ..common import data_path
 from ..config import Settings
 from ..services.worker import IngestionWorker
 from ..composition import Store
@@ -23,7 +23,7 @@ class TenantIdentity:
 
 class IdentityRegistry:
     def __init__(self, root, *, clock=time.time):
-        self.root = relative_path(root)
+        self.root = data_path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "identities.sqlite3"
         self.clock = clock
@@ -127,7 +127,7 @@ class IdentityRegistry:
 
 class TenantManager:
     def __init__(self, root, *, watch=True, poll_seconds=5):
-        self.root = relative_path(root)
+        self.root = data_path(root)
         self.identities = IdentityRegistry(self.root / "control")
         self.watch, self.poll_seconds = watch, poll_seconds
         self.lock = threading.RLock()
@@ -141,7 +141,7 @@ class TenantManager:
                     raise RuntimeError("Tenant runtime capacity reached")
                 settings = Settings(data_dir=str(self.root / "tenants" / tenant), watch=self.watch, poll_seconds=self.poll_seconds)
                 store = Store(settings=settings)
-                worker = IngestionWorker(store.queue, settings)
+                worker = IngestionWorker(store.queue, settings, analysis_runs=store.analysis_runs)
                 self.runtimes[tenant] = (store, worker)
                 worker.start()
             return self.runtimes[tenant]

@@ -29,7 +29,7 @@ class CatalogOutbox:
                 AND state='running' AND lease_until<=clock_timestamp() AND attempts>=3""", (self.tenant, CONSUMER))
             row = connection.execute("""SELECT record_id FROM ew_catalog_deliveries WHERE tenant_id=%s AND consumer_id=%s
                 AND attempts<3 AND ((state IN ('queued','retry') AND available_at<=clock_timestamp())
-                OR (state='running' AND lease_until<=clock_timestamp())) ORDER BY available_at,record_id LIMIT 1 FOR UPDATE""",
+                OR (state='running' AND lease_until<=clock_timestamp())) ORDER BY available_at,record_id LIMIT 1 FOR UPDATE SKIP LOCKED""",
                 (self.tenant, CONSUMER)).fetchone()
             if row is None:
                 return None

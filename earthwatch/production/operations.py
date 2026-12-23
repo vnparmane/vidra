@@ -2,7 +2,7 @@ import importlib.util
 import json
 import time
 
-from ..common import relative_path
+from ..common import data_path
 from .contracts import identifier
 from .database import sqlite_connection
 
@@ -11,7 +11,7 @@ class ResourceBudget:
     def __init__(self, root, *, daily_units, clock=time.time):
         if type(daily_units) is not int or daily_units <= 0:
             raise ValueError("A positive daily work budget is required")
-        self.root = relative_path(root)
+        self.root = data_path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "budgets.sqlite3"
         self.limit, self.clock = daily_units, clock

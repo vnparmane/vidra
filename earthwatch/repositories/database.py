@@ -2,7 +2,7 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 
-from ..common import relative_path
+from ..common import data_path
 
 
 MIGRATIONS = (
@@ -87,7 +87,7 @@ MIGRATIONS = (
 
 class Database:
     def __init__(self, root):
-        self.root = relative_path(root)
+        self.root = data_path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "catalog.sqlite3"
         self.lock = threading.RLock()

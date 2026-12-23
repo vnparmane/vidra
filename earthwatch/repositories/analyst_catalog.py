@@ -30,16 +30,21 @@ class AnalystCatalogRepository:
             predicates += ["json_extract(document,'$.bbox[0]')<=?", "json_extract(document,'$.bbox[2]')>=?",
                            "json_extract(document,'$.bbox[1]')<=?", "json_extract(document,'$.bbox[3]')>=?"]
             parameters += [east, west, north, south]
+        if query.start is not None:
+            predicates.append("acquired_at>=?")
+            parameters.append(query.start.isoformat(timespec="microseconds"))
+        if query.end is not None:
+            predicates.append("acquired_at<?")
+            parameters.append(query.end.isoformat(timespec="microseconds"))
         where = " WHERE " + " AND ".join(predicates) if predicates else ""
         with self.database.connect() as connection:
-            rows = connection.execute("SELECT document FROM scenes" + where, parameters)
+            total = connection.execute("SELECT COUNT(*) FROM scenes" + where, parameters).fetchone()[0]
+            rows = connection.execute(
+                "SELECT document FROM scenes" + where + " ORDER BY acquired_at DESC, scene_id ASC LIMIT ? OFFSET ?",
+                [*parameters, query.limit, query.offset],
+            )
             scenes = [json.loads(row["document"]) for row in rows]
-        scenes = [scene for scene in scenes
-                  if (query.start is None or datetime.fromisoformat(scene["acquired_at"]) >= query.start)
-                  and (query.end is None or datetime.fromisoformat(scene["acquired_at"]) < query.end)]
-        scenes.sort(key=lambda scene: scene["scene_id"])
-        scenes.sort(key=lambda scene: datetime.fromisoformat(scene["acquired_at"]), reverse=True)
-        return scenes[query.offset:query.offset + query.limit], len(scenes)
+        return scenes, total
 
     def _get(self, connection, investigation_id, revision=None):
         if revision is None:

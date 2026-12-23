@@ -4,7 +4,7 @@ import shutil
 import sqlite3
 from uuid import uuid4
 
-from ..common import MAX_UPLOAD_BYTES, file_digest, now, relative_path
+from ..common import MAX_UPLOAD_BYTES, data_path, file_digest, now, relative_path
 from ..domain.errors import IntegrityFailure
 from .analysis_artifacts import AnalysisArtifacts
 
@@ -22,39 +22,39 @@ class MaintenanceService:
     def reconcile(self):
         with self.database.lock, self.database.connect() as connection:
             scenes = [json.loads(row["document"]) for row in connection.execute("SELECT document FROM scenes")]
-            expected = {scene["storage_uri"] for scene in scenes}
-            missing, corrupt, unchecked = [], [], []
-            for scene in scenes:
-                uri = scene["storage_uri"]
-                path = self.storage.path(uri)
-                if not path.exists():
-                    missing.append(uri)
-                    continue
+            assets = self.referenced_artifacts(connection)
+        expected = {scene["storage_uri"] for scene in scenes}
+        missing, corrupt, unchecked = [], [], []
+        for scene in scenes:
+            uri = scene["storage_uri"]
+            path = self.storage.path(uri)
+            if not path.exists():
+                missing.append(uri)
+                continue
+            try:
+                self.storage.read(uri, scene.get("storage_checksum"))
+            except IntegrityFailure:
+                corrupt.append(uri)
+            if not scene.get("storage_checksum"):
+                unchecked.append(uri)
+        actual = {path.relative_to(self.database.root).as_posix() for path in (self.database.root / "rasters").glob("*.npz")}
+        for asset in assets:
+            uri = asset["storage_uri"]
+            expected.add(uri)
+            if not self.artifacts.path(uri).exists():
+                missing.append(uri)
+            else:
                 try:
-                    self.storage.read(uri, scene.get("storage_checksum"))
+                    self.artifacts.read(asset)
                 except IntegrityFailure:
                     corrupt.append(uri)
-                if not scene.get("storage_checksum"):
-                    unchecked.append(uri)
-            actual = {path.relative_to(self.database.root).as_posix() for path in (self.database.root / "rasters").glob("*.npz")}
-            assets = self.referenced_artifacts(connection)
-            for asset in assets:
-                uri = asset["storage_uri"]
-                expected.add(uri)
-                if not self.artifacts.path(uri).exists():
-                    missing.append(uri)
-                else:
-                    try:
-                        self.artifacts.read(asset)
-                    except IntegrityFailure:
-                        corrupt.append(uri)
-            actual.update(path.relative_to(self.database.root).as_posix() for path in (self.database.root / "analysis_artifacts").glob("*.npz"))
-            return {"healthy": not missing and not corrupt, "missing": missing, "corrupt": corrupt,
-                    "orphans": sorted(actual - expected), "legacy_without_checksum": unchecked,
-                    "checked_scenes": len(scenes), "checked_artifact_references": len(assets), "mutated": False}
+        actual.update(path.relative_to(self.database.root).as_posix() for path in (self.database.root / "analysis_artifacts").glob("*.npz"))
+        return {"healthy": not missing and not corrupt, "missing": missing, "corrupt": corrupt,
+                "orphans": sorted(actual - expected), "legacy_without_checksum": unchecked,
+                "checked_scenes": len(scenes), "checked_artifact_references": len(assets), "mutated": False}
 
     def backup(self, destination):
-        destination = relative_path(destination)
+        destination = data_path(destination)
         if destination.exists() or destination.is_relative_to(self.database.root):
             raise ValueError("Backup destination must be new and outside the active data directory")
         staging = destination.with_name(destination.name + ".partial-" + uuid4().hex)
@@ -90,10 +90,10 @@ class MaintenanceService:
 
     @staticmethod
     def restore(source, destination):
-        source, destination = relative_path(source), relative_path(destination)
+        source, destination = data_path(source), data_path(destination)
         if destination.exists():
             raise ValueError("Restore destination must not already exist")
-        manifest_path = relative_path(source / "manifest.json")
+        manifest_path = data_path(source / "manifest.json")
         if manifest_path.stat().st_size > MAX_UPLOAD_BYTES:
             raise IntegrityFailure("Backup manifest exceeds size limit")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -106,7 +106,7 @@ class MaintenanceService:
             path = relative_path(uri)
             if (uri != "catalog.sqlite3" and not re.fullmatch(r"(?:rasters|analysis_artifacts)/[a-f0-9]{64}\.npz", uri)) or not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum):
                 raise IntegrityFailure("Unsafe backup entry")
-            input_path = relative_path(source / path)
+            input_path = data_path(source / path)
             if file_digest(input_path) != checksum:
                 raise IntegrityFailure("Backup checksum mismatch")
             validated.append((path, checksum))

@@ -15,7 +15,7 @@ class EventRepository:
             raise NotFound("Event not found")
         return json.loads(row["document"])
 
-    def list(self, site_id=None, event_type=None, status=None, since=None, bbox=None):
+    def list(self, site_id=None, event_type=None, status=None, since=None, bbox=None, offset=0, limit=200):
         clauses, parameters = [], []
         for key, value in [("site_id", site_id), ("event_type", event_type), ("status", status)]:
             if value:
@@ -30,7 +30,8 @@ class EventRepository:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.database.connect() as connection:
             return [json.loads(row["document"]) for row in connection.execute(
-                "SELECT document FROM events" + where + " ORDER BY first_detected DESC,event_id", parameters)]
+                "SELECT document FROM events" + where + " ORDER BY first_detected DESC,event_id LIMIT ? OFFSET ?",
+                [*parameters, limit, offset])]
 
     def site_events(self, connection, site_id):
         return {row["event_id"]: json.loads(row["document"]) for row in connection.execute(
@@ -41,11 +42,11 @@ class EventRepository:
         connection.executemany("INSERT INTO candidates VALUES (?,?,?)",
                                [(candidate["candidate_id"], site_id, json.dumps(candidate)) for candidate in candidates])
 
-    def candidates(self, site_id, event_type=None):
+    def candidates(self, site_id, event_type=None, offset=0, limit=200):
         with self.database.connect() as connection:
             self.catalog.site(site_id, connection)
             results = [json.loads(row["document"]) for row in connection.execute(
-                "SELECT document FROM candidates WHERE site_id=?", (site_id,))]
+                "SELECT document FROM candidates WHERE site_id=? ORDER BY rowid LIMIT ? OFFSET ?", (site_id, limit, offset))]
             return [item for item in results if not event_type or item["event_type"] == event_type]
 
     def latest_review(self, connection, event_id):

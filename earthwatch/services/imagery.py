@@ -1,3 +1,4 @@
+from datetime import datetime
 import io
 
 import numpy as np
@@ -47,7 +48,7 @@ class ImageryService:
         color = false_color(arrays)
         if product == "change":
             baseline, baseline_scenes = baseline_for(scenes)
-            if baseline is not None and scene["acquired_at"] > baseline_scenes[-1]["acquired_at"]:
+            if baseline is not None and datetime.fromisoformat(scene["acquired_at"]) > datetime.fromisoformat(baseline_scenes[-1]["acquired_at"]):
                 masks, valid = change_masks(arrays, baseline)
                 color = (color.astype(float) * 0.35).astype(np.uint8)
                 color[masks[kind]] = [84, 242, 180]

@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 
 def temporal_selection(scenes, operation, timestamp=None, end=None):
-    ordered = sorted(scenes, key=lambda scene: scene["acquired_at"])
+    ordered = sorted(scenes, key=lambda scene: datetime.fromisoformat(scene["acquired_at"]))
     if operation == "all":
         return ordered
     if operation in {"first", "latest"}:

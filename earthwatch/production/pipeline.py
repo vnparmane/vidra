@@ -2,7 +2,7 @@ import json
 import os
 from uuid import uuid4
 
-from ..common import fingerprint, relative_path
+from ..common import data_path, fingerprint
 from .gis import RasterBand
 
 
@@ -15,10 +15,10 @@ def ingest_cog(store, config, *, preprocessor):
         raise ValueError("Preprocessing target must match the registered site")
     payload, provenance = preprocessor.prepare(config["metadata"], sources, config["qa_path"], config["qa_scheme"],
                                               shape=tuple(config.get("shape", [64, 64])), saturation_path=config.get("saturation_path"))
-    directory = relative_path(store.root / "preprocessing")
+    directory = data_path(store.root / "preprocessing")
     directory.mkdir(parents=True, exist_ok=True)
     document = {"scene_digest": payload.digest(), "configuration_digest": fingerprint(config), "preprocessing": provenance}
-    path = relative_path(directory / f"{payload.digest()}.json")
+    path = data_path(directory / f"{payload.digest()}.json")
     temporary = path.with_suffix(f".{uuid4().hex}.tmp")
     try:
         if path.exists() and json.loads(path.read_text(encoding="utf-8")) != document:

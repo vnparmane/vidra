@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from ..common import MAX_UPLOAD_BYTES, file_digest, relative_path
+from ..common import MAX_UPLOAD_BYTES, data_path, file_digest
 from ..domain.errors import IntegrityFailure
 from .grid_codec import decode_grid
 
@@ -17,7 +17,7 @@ class RasterStorage(Protocol):
 
 class LocalRasterStorage:
     def __init__(self, root):
-        self.root = relative_path(root)
+        self.root = data_path(root)
         (self.root / "rasters").mkdir(parents=True, exist_ok=True)
 
     def path(self, uri):

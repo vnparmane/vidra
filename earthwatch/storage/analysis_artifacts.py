@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from ..common import MAX_UPLOAD_BYTES, relative_path
+from ..common import MAX_UPLOAD_BYTES, data_path
 from ..domain.errors import IntegrityFailure
 
 
@@ -36,13 +36,13 @@ class AnalysisArtifacts:
     def __init__(self, root=None, *, objects=None):
         if (root is None) == (objects is None):
             raise ValueError("Choose exactly one analysis artifact backend")
-        self.root = relative_path(root) if root is not None else None
+        self.root = data_path(root) if root is not None else None
         self.objects = objects
 
     def path(self, uri):
         if self.root is None or not re.fullmatch(r"analysis_artifacts/[a-f0-9]{64}\.npz", uri):
             raise IntegrityFailure("Invalid local analysis artifact reference")
-        return relative_path(self.root / uri)
+        return data_path(self.root / uri)
 
     def put(self, masks):
         buffer = io.BytesIO()

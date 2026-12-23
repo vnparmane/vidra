@@ -1,4 +1,5 @@
 import hashlib
+import os
 import re
 
 from .contracts import identifier
@@ -16,7 +17,8 @@ class S3ObjectStore:
                 import boto3
             except ImportError as error:
                 raise RuntimeError("S3 adapter requires the optional boto3 driver") from error
-            client = boto3.client("s3")
+            endpoint_url = os.environ.get("EARTHWATCH_S3_ENDPOINT_URL") or None
+            client = boto3.client("s3", endpoint_url=endpoint_url)
         self.client = client
 
     def _key(self, digest):

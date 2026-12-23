@@ -1,12 +1,12 @@
 import sqlite3
 from contextlib import contextmanager
 
-from ..common import relative_path
+from ..common import data_path
 
 
 @contextmanager
 def sqlite_connection(path):
-    path = relative_path(path)
+    path = data_path(path)
     connection = sqlite3.connect(path, timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")

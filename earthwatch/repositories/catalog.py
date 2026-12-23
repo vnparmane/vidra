@@ -33,10 +33,11 @@ class CatalogRepository:
             raise NotFound("Site not found")
         return json.loads(row["document"])
 
-    def sites(self):
+    def sites(self, offset=0, limit=200):
         with self.database.connect() as connection:
             rows = connection.execute("""SELECT sites.document, COUNT(scenes.scene_id) AS scene_count
-                FROM sites LEFT JOIN scenes USING(site_id) GROUP BY sites.site_id ORDER BY sites.rowid""")
+                FROM sites LEFT JOIN scenes USING(site_id) GROUP BY sites.site_id ORDER BY sites.rowid LIMIT ? OFFSET ?""",
+                                      (limit, offset))
             return [{**json.loads(row["document"]), "scene_count": row["scene_count"]} for row in rows]
 
     def scenes(self, connection, site_id, arrays=False):
@@ -47,10 +48,12 @@ class CatalogRepository:
                 scene["arrays"] = self.storage.read(scene["storage_uri"], scene.get("storage_checksum"))
         return scenes
 
-    def list_scenes(self, site_id):
+    def list_scenes(self, site_id, offset=0, limit=200):
         with self.database.connect() as connection:
             self.site(site_id, connection)
-            return self.scenes(connection, site_id)
+            rows = connection.execute("SELECT document FROM scenes WHERE site_id=? ORDER BY acquired_at LIMIT ? OFFSET ?",
+                                      (site_id, limit, offset))
+            return [json.loads(row["document"]) for row in rows]
 
     def scene(self, scene_id, connection=None):
         if connection is None:
@@ -61,11 +64,11 @@ class CatalogRepository:
             raise NotFound("Scene not found")
         return json.loads(row["document"])
 
-    def observations(self, site_id):
+    def observations(self, site_id, offset=0, limit=200):
         with self.database.connect() as connection:
             self.site(site_id, connection)
             rows = connection.execute("""SELECT observations.document FROM observations JOIN scenes USING(scene_id)
-                WHERE scenes.site_id=? ORDER BY scenes.acquired_at""", (site_id,))
+                WHERE scenes.site_id=? ORDER BY scenes.acquired_at LIMIT ? OFFSET ?""", (site_id, limit, offset))
             return [json.loads(row["document"]) for row in rows]
 
     def insert(self, connection, metadata, observation):
