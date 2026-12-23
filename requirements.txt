@@ -72,6 +72,7 @@ pyparsing==3.3.2
     # via rasterio
 python-dateutil==2.9.0.post0
     # via botocore
+pytest 
 rasterio==1.5.1
     # via vidra
 s3transfer==0.19.2
