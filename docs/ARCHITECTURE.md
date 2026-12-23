@@ -1,4 +1,4 @@
-# Architecture Document — Earthwatch (vidra)
+# Architecture Document — Vidra (vidra)
 
 **Version:** 0.3.0  
 **Date:** 2026-09-22  
@@ -36,16 +36,16 @@
 
 ## 1. Project Overview
 
-**Earthwatch** (project name: `vidra`) is a modular, evidence-first Earth-observation investigation platform. It ingests preprocessed multispectral grids, tracks change evidence through time, inspects revisioned events, records reviewer decisions, and follows durable ingestion jobs and event alerts.
+**Vidra** (project name: `vidra`) is a modular, evidence-first Earth-observation investigation platform. It ingests preprocessed multispectral grids, tracks change evidence through time, inspects revisioned events, records reviewer decisions, and follows durable ingestion jobs and event alerts.
 
 The project consists of two main sub-projects:
 
 | Sub-project | Role | Technology |
 |---|---|---|
-| `earthwatch/` | Backend API + local-first data | Python 3.12, FastAPI, SQLite, NumPy, SQLAlchemy |
-| `earthwatch-web/` | Frontend dashboard | Next.js 16, React 19, TypeScript, Tailwind CSS v4 |
+| `vidra/` | Backend API + local-first data | Python 3.12, FastAPI, SQLite, NumPy, SQLAlchemy |
+| `vidra-web/` | Frontend dashboard | Next.js 16, React 19, TypeScript, Tailwind CSS v4 |
 
-Optional production components (PostGIS, S3/MinIO, Qdrant, learning models) live under `earthwatch/production/` and are opt-in.
+Optional production components (PostGIS, S3/MinIO, Qdrant, learning models) live under `vidra/production/` and are opt-in.
 
 ### Key Constraints
 
@@ -59,7 +59,7 @@ Optional production components (PostGIS, S3/MinIO, Qdrant, learning models) live
 
 ## 2. Tech Stack
 
-### Backend (`earthwatch/`)
+### Backend (`vidra/`)
 
 | Category | Technology | Purpose |
 |---|---|---|
@@ -73,9 +73,9 @@ Optional production components (PostGIS, S3/MinIO, Qdrant, learning models) live
 | Cloud Storage | Boto3 1.35 | S3/MinIO client (optional) |
 | HTTP Client | httpx 0.28 | Provider API calls |
 | Validation | Pydantic (StrictModel) | Input/output schemas |
-| CLI | argparse | `python -m earthwatch` entry point |
+| CLI | argparse | `python -m vidra` entry point |
 
-### Frontend (`earthwatch-web/`)
+### Frontend (`vidra-web/`)
 
 | Category | Technology | Purpose |
 |---|---|---|
@@ -104,8 +104,8 @@ vidra/
 ├── docs/
 │   ├── adr/                         # Architecture Decision Records (0001–0007)
 │   └── ARCHITECTURE.md              # This document
-├── earthwatch/                      # Backend application
-│   ├── __main__.py                  # CLI: python -m earthwatch
+├── vidra/                      # Backend application
+│   ├── __main__.py                  # CLI: python -m vidra
 │   ├── main.py                      # Factory: create_app()
 │   ├── config.py                    # Settings, Principal (named principals/tokens)
 │   ├── common.py                    # Utilities: fingerprint, relative_path, file_digest
@@ -188,7 +188,7 @@ vidra/
 │   │   ├── analyst/                 # Analyst shell assets (6 files)
 │   │   └── catalog/                 # Catalog page assets (3 files)
 │   └── models.py / analysis.py / store.py  # Compatibility re-exports
-└── earthwatch-web/                  # Frontend application
+└── vidra-web/                  # Frontend application
     ├── package.json                 # Next.js 16, React 19, Tailwind 4
     ├── tsconfig.json
     ├── next.config.ts
@@ -212,9 +212,9 @@ vidra/
         │   ├── ui/                  # UI primitives (stubs)
         │   └── viewer/              # SwipeSlider, DualPane (imagery viewer)
         ├── lib/
-        │   ├── api.ts               # fetchEarthWatch() — API client
+        │   ├── api.ts               # fetchVidra() — API client
         │   ├── AuthContext.tsx      # Bearer token auth context (sessionStorage)
-        │   ├── hooks.ts             # useEarthWatchData, useProtectedImage
+        │   ├── hooks.ts             # useVidraData, useProtectedImage
         │   └── utils.ts             # Utilities
         └── types/
             ├── auth.ts              # Auth types
@@ -227,7 +227,7 @@ vidra/
 ## 4. Architecture Principles
 
 ### 4.1 Domain Isolation
-The `earthwatch/domain/` package is the **innermost layer**. It has zero dependencies on external frameworks, databases, HTTP clients, or storage. It contains only:
+The `vidra/domain/` package is the **innermost layer**. It has zero dependencies on external frameworks, databases, HTTP clients, or storage. It contains only:
 - Pydantic schemas (`StrictModel`)
 - Spectral index calculations
 - Geometric operations
@@ -244,7 +244,7 @@ All services receive their collaborators through constructors. Nothing is create
 Every API route handler is decorated with `@requires(Role)`. If a route handler lacks this decorator, the authorization middleware assigns `Role.DENY`, blocking access entirely. This ensures no endpoint is accidentally exposed.
 
 ### 4.4 Local-First with Opt-In Production
-All core functionality works with SQLite + local file storage. Production features (PostGIS, S3, Qdrant, learning models) are in `earthwatch/production/` and require explicit opt-in via configuration.
+All core functionality works with SQLite + local file storage. Production features (PostGIS, S3, Qdrant, learning models) are in `vidra/production/` and require explicit opt-in via configuration.
 
 ### 4.5 Immutability and Revision Pinning
 - Scene documents are immutable once ingested (content-addressed by digest).
@@ -331,20 +331,20 @@ API (depend on everything above)
 
 | Layer | Package | Dependencies | Responsibility |
 |---|---|---|---|
-| **Domain** | `earthwatch/domain/` | None (stdlib + pydantic) | Schemas, policy, spectral math, geometry, detection, errors |
-| **Storage** | `earthwatch/storage/` | Domain | Raster I/O (NPZ), checksums, maintenance (backup/restore/reconcile) |
-| **Repositories** | `earthwatch/repositories/` | Domain, Storage, DB | CRUD for catalog, events, queue, analysis runs |
-| **Services** | `earthwatch/services/` | Domain, Repositories, Storage | Business logic orchestration: ingest, events, queue, imagery, analysis, search |
-| **API** | `earthwatch/api/` | All above | HTTP routing, auth, error handling, serialization |
-| **Production** | `earthwatch/production/` | Domain, Repositories, Storage | PostGIS, S3, learning, tenancy, STAC (opt-in) |
-| **Shell** | `earthwatch/services/shell/` | Domain | Synthetic data for offline testing/demo |
-| **Frontend** | `earthwatch-web/src/` | Next.js, React | UI, API client, auth context |
+| **Domain** | `vidra/domain/` | None (stdlib + pydantic) | Schemas, policy, spectral math, geometry, detection, errors |
+| **Storage** | `vidra/storage/` | Domain | Raster I/O (NPZ), checksums, maintenance (backup/restore/reconcile) |
+| **Repositories** | `vidra/repositories/` | Domain, Storage, DB | CRUD for catalog, events, queue, analysis runs |
+| **Services** | `vidra/services/` | Domain, Repositories, Storage | Business logic orchestration: ingest, events, queue, imagery, analysis, search |
+| **API** | `vidra/api/` | All above | HTTP routing, auth, error handling, serialization |
+| **Production** | `vidra/production/` | Domain, Repositories, Storage | PostGIS, S3, learning, tenancy, STAC (opt-in) |
+| **Shell** | `vidra/services/shell/` | Domain | Synthetic data for offline testing/demo |
+| **Frontend** | `vidra-web/src/` | Next.js, React | UI, API client, auth context |
 
 ---
 
 ## 7. Composition Root & Dependency Wiring
 
-**File:** `earthwatch/composition.py`
+**File:** `vidra/composition.py`
 
 `ApplicationServices` (aliased as `Store`) is the **sole composition root**. It constructs and wires every component. All other modules receive dependencies through constructors or FastAPI dependencies.
 
@@ -384,22 +384,22 @@ maintenance = MaintenanceService(database, storage)
 
 | Factory | File | Purpose |
 |---|---|---|
-| `create_app(data_dir, watch, ...)` | `earthwatch/main.py` → `earthwatch/api/app.py` | Creates FastAPI app; accepts injected dependencies for testing |
-| `Store(settings, storage, analyzer, ...)` | `earthwatch/composition.py` | Creates ApplicationServices |
-| `Settings.from_env(data_dir, watch)` | `earthwatch/config.py` | Reads env vars into validated config |
+| `create_app(data_dir, watch, ...)` | `vidra/main.py` → `vidra/api/app.py` | Creates FastAPI app; accepts injected dependencies for testing |
+| `Store(settings, storage, analyzer, ...)` | `vidra/composition.py` | Creates ApplicationServices |
+| `Settings.from_env(data_dir, watch)` | `vidra/config.py` | Reads env vars into validated config |
 
 ---
 
 ## 8. Application Entry Points
 
-### Primary: `python -m earthwatch`
-**File:** `earthwatch/__main__.py`
+### Primary: `python -m vidra`
+**File:** `vidra/__main__.py`
 
 | Flag | Description |
 |---|---|
 | (default) | Starts Uvicorn server on `127.0.0.1:8000` |
 | `--port N` | Change port (1–65535) |
-| `--data DIR` | Data directory (default: `data` or `EARTHWATCH_DATA`) |
+| `--data DIR` | Data directory (default: `data` or `VIDRA_DATA`) |
 | `--demo` | Seed 18 synthetic observations (idempotent) |
 | `--no-watch` | Disable background queue worker |
 | `--check` | Verify required assets exist (no catalog creation) |
@@ -411,27 +411,27 @@ maintenance = MaintenanceService(database, storage)
 
 ### Alternative: Uvicorn directly
 ```bash
-python -m uvicorn earthwatch.main:create_app --factory
+python -m uvicorn vidra.main:create_app --factory
 ```
 
 ### Analyst Shell Mode
 ```bash
-python -m earthwatch --data data-shell --no-watch
+python -m vidra --data data-shell --no-watch
 # Opens /analyst endpoint
 ```
 
 ### Production Mode
 ```bash
-python -m earthwatch.production preflight
-python -m earthwatch.production --data data-production provision --tenant research --name Owner
-python -m earthwatch.production --data data-production serve
+python -m vidra.production preflight
+python -m vidra.production --data data-production provision --tenant research --name Owner
+python -m vidra.production --data data-production serve
 ```
 
 ---
 
 ## 9. API Layer — Routes, Security, Errors
 
-### 9.1 App Factory (`earthwatch/api/app.py`)
+### 9.1 App Factory (`vidra/api/app.py`)
 
 `create_app()` is a FastAPI factory with:
 - **Lifespan:** Starts background `IngestionWorker` (or `Tenancy` if provided) on startup; stops on shutdown
@@ -441,7 +441,7 @@ python -m earthwatch.production --data data-production serve
 - **Routers:** All 9 API routers + web asset router
 - **OpenAPI:** Auto-injects `NamedToken` Bearer security scheme when principals or tenancy are configured
 
-### 9.2 Security (`earthwatch/api/security.py`)
+### 9.2 Security (`vidra/api/security.py`)
 
 | Component | Purpose |
 |---|---|
@@ -449,11 +449,11 @@ python -m earthwatch.production --data data-production serve
 | TrustedHost | Validates Host header |
 | Local safety middleware | Blocks external access in local mode |
 | Auth middleware | Resolves `Principal` from `Authorization: Bearer <token>` |
-| `EARTHWATCH_API_KEYS` env var | JSON list of `{name, role, token}` for named principals |
+| `VIDRA_API_KEYS` env var | JSON list of `{name, role, token}` for named principals |
 
 When no API keys are configured, all routes are unauthenticated (localhost research mode).
 
-### 9.3 Authorization Policy (`earthwatch/api/policy.py`)
+### 9.3 Authorization Policy (`vidra/api/policy.py`)
 
 ```python
 class Role(Enum):
@@ -469,14 +469,14 @@ The `@requires(Role)` decorator:
 3. Returns 403 if insufficient
 4. **Undecorated routes automatically get `@requires(Role.DENY)`** (fail-closed)
 
-### 9.4 Error Handling (`earthwatch/api/errors.py`)
+### 9.4 Error Handling (`vidra/api/errors.py`)
 
 Global exception handlers for:
 - `FastAPI HTTPException` → standard JSON error
 - Domain errors (`Conflict`, `NotFound`, `ProviderUnavailable`, `IntegrityFailure`, `BackendUnavailable`) → appropriate HTTP status codes
 - Unhandled exceptions → generic 500
 
-### 9.5 Dependencies (`earthwatch/api/dependencies.py`)
+### 9.5 Dependencies (`vidra/api/dependencies.py`)
 
 | Dependency | Returns |
 |---|---|
@@ -508,7 +508,7 @@ Global exception handlers for:
 
 ## 11. Domain Layer
 
-All files in `earthwatch/domain/` have **zero external dependencies**.
+All files in `vidra/domain/` have **zero external dependencies**.
 
 ### File Reference
 
@@ -592,7 +592,7 @@ All files in `earthwatch/domain/` have **zero external dependencies**.
 7. Expired leases are recoverable (another worker can claim)
 ```
 
-### Shell Services (`earthwatch/services/shell/`)
+### Shell Services (`vidra/services/shell/`)
 
 Offline/fixture services for the analyst shell preview:
 
@@ -604,7 +604,7 @@ Offline/fixture services for the analyst shell preview:
 | `contracts.py` | Event, Scene, Investigation, etc. Pydantic contracts |
 | `imagery.py` | `render_fixture()` — synthetic imagery rendering |
 
-### Analyst Processing (`earthwatch/services/analyst/`)
+### Analyst Processing (`vidra/services/analyst/`)
 
 Provenance-pinned analysis for the shell preview. This is the **exact** code path used for shell analysis, with a pinned file list to ensure reproducibility.
 
@@ -614,7 +614,7 @@ Provenance-pinned analysis for the shell preview. This is the **exact** code pat
 
 **Key design:** `PROCESSOR_FILES` tuple in `processing.py` lists the exact source files that constitute the analysis processor. `processor_manifest()` computes a `code_digest` (SHA-256 of these files) so any result is tied to a specific version of the analysis code. `process_snapshot()` deep-copies scenes, reads arrays from storage, and runs `analyze()` with the pinned policy.
 
-### Catalog Contracts (`earthwatch/services/catalog/catalog_contracts.py`)
+### Catalog Contracts (`vidra/services/catalog/catalog_contracts.py`)
 
 All Pydantic contracts used by the persistent catalog API and analyst catalog service. These are the request/response types for `api/routes/analyst_catalog.py`.
 
@@ -632,7 +632,7 @@ All Pydantic contracts used by the persistent catalog API and analyst catalog se
 | `RefreshAnalysisReceipt` | Durable receipt for analysis refresh |
 | `CatalogRepositoryPort` | Protocol defining catalog repository interface |
 
-### Providers (`earthwatch/providers/`)
+### Providers (`vidra/providers/`)
 
 Catalog provider contract and the default Earth Search adapter.
 
@@ -643,7 +643,7 @@ Catalog provider contract and the default Earth Search adapter.
 
 **Key design:** The `CatalogProvider` protocol allows swapping discovery backends. `EarthSearchProvider` calls `https://earth-search.aws.element84.com/v1/search` via `httpx`, filters by cloud cover, and returns **metadata only** (no raster data is ever downloaded). On failure, raises `ProviderUnavailable` — local data remains usable. Injected into `create_app()` via `provider` parameter; default is `EarthSearchProvider()`.
 
-### Analyst Processing (`earthwatch/services/analyst/`)
+### Analyst Processing (`vidra/services/analyst/`)
 
 Provenance-pinned analysis for the shell preview. This is the **exact** code path used for shell analysis, with a pinned file list to ensure reproducibility.
 
@@ -653,7 +653,7 @@ Provenance-pinned analysis for the shell preview. This is the **exact** code pat
 
 **Key design:** `PROCESSOR_FILES` tuple in `processing.py` lists the exact source files that constitute the analysis processor. `processor_manifest()` computes a `code_digest` (SHA-256 of these files) so any result is tied to a specific version of the analysis code. `process_snapshot()` deep-copies scenes, reads arrays from storage, and runs `analyze()` with the pinned policy.
 
-### Catalog Contracts (`earthwatch/services/catalog/catalog_contracts.py`)
+### Catalog Contracts (`vidra/services/catalog/catalog_contracts.py`)
 
 All Pydantic contracts used by the persistent catalog API and analyst catalog service. These are the request/response types for `api/routes/analyst_catalog.py`.
 
@@ -685,7 +685,7 @@ All Pydantic contracts used by the persistent catalog API and analyst catalog se
 | **QueueRepository** | `repositories/queue.py` | jobs with lease tracking | Lease claims, retries, status management |
 
 ### Database Schema (SQLite, v5)
-**File:** `earthwatch/repositories/database.py` — `MIGRATIONS` list of `(version, DDL)` tuples
+**File:** `vidra/repositories/database.py` — `MIGRATIONS` list of `(version, DDL)` tuples
 
 Key tables (from schema):
 - `sites` — Site registry with bbox, sensor, grid shape
@@ -742,7 +742,7 @@ data/
 
 ## 15. Production Components
 
-All files in `earthwatch/production/` are **opt-in** and require explicit configuration.
+All files in `vidra/production/` are **opt-in** and require explicit configuration.
 
 ### Component Map
 
@@ -766,9 +766,9 @@ All files in `earthwatch/production/` are **opt-in** and require explicit config
 | **Production Database** | `production/database.py` | Production database setup |
 | **Production CLI** | `production/__main__.py` | CLI with 20+ subcommands: preflight, provision, serve, publish-catalog, train, ingest-cog, backfill, worker-once, migrate-postgis, outbox-*, analysis-*, etc. |
 
-### Production CLI (`earthwatch/production/__main__.py`)
+### Production CLI (`vidra/production/__main__.py`)
 
-`python -m earthwatch.production` provides 20+ subcommands for operational tasks:
+`python -m vidra.production` provides 20+ subcommands for operational tasks:
 
 | Command | Description |
 |---|---|
@@ -791,9 +791,9 @@ All files in `earthwatch/production/` are **opt-in** and require explicit config
 
 All subcommands use lazy imports to avoid loading production dependencies unless explicitly requested.
 ```bash
-python -m earthwatch.production preflight        # Check prerequisites
-python -m earthwatch.production provision ...     # Provision tenant catalog
-python -m earthwatch.production serve             # Start production server
+python -m vidra.production preflight        # Check prerequisites
+python -m vidra.production provision ...     # Provision tenant catalog
+python -m vidra.production serve             # Start production server
 ```
 
 ---
@@ -962,7 +962,7 @@ AuthContext (React Context, 'use client')
 
 useAuth()                        — Access AuthContext
 
-useEarthWatchData<T>(endpoint)   — Generic data fetching hook
+useVidraData<T>(endpoint)   — Generic data fetching hook
   ├── Reads token from AuthContext
   ├── GET /api/{endpoint} with Bearer token
   ├── Returns { data, loading, error }
@@ -978,7 +978,7 @@ useProtectedImage(endpoint)      — Image fetching hook
 
 ```typescript
 // lib/api.ts
-fetchEarthWatch(endpoint, token, options)
+fetchVidra(endpoint, token, options)
   ├── Prepends /api prefix if missing
   ├── Sets Authorization: Bearer <token> (if token present)
   ├── Sets Content-Type: application/json
@@ -1027,7 +1027,7 @@ Root Layout (layout.tsx)
 |---|---|
 | `types/auth.ts` | `AuthRole`, `AuthPrincipal` |
 | `types/catalog.ts` | `SiteRecord`, `QueueHealthResponse`, `ActivityLogItem` |
-| `types/investigation.ts` | `EventStatus`, `EventType`, `EarthWatchEvent` |
+| `types/investigation.ts` | `EventStatus`, `EventType`, `VidraEvent` |
 
 ### 18.6 Key Design Decisions
 
@@ -1038,7 +1038,7 @@ Root Layout (layout.tsx)
 
 ### 18.7 Legacy Assets (Served by Backend)
 
-The backend serves **vanilla JavaScript** assets for the dashboard from `earthwatch/web/assets/` and `earthwatch/web/analyst/` directories. These are `.txt` files (stripped of `.txt` suffix on serve) that implement:
+The backend serves **vanilla JavaScript** assets for the dashboard from `vidra/web/assets/` and `vidra/web/analyst/` directories. These are `.txt` files (stripped of `.txt` suffix on serve) that implement:
 - `app.js` — Application shell and routing
 - `api.js` — API client functions
 - `map.js` — Schematic map rendering
@@ -1096,7 +1096,7 @@ The backend serves **vanilla JavaScript** assets for the dashboard from `earthwa
 ```
 ┌─────────────────────────────────────┐
 │  Single Python Process              │
-│  python -m earthwatch               │
+│  python -m vidra               │
 │                                     │
 │  ├─ FastAPI + Uvicorn (port 8000)  │
 │  ├─ IngestionWorker (background)   │
@@ -1172,10 +1172,10 @@ The backend serves **vanilla JavaScript** assets for the dashboard from `earthwa
 ### Verification Commands
 ```bash
 python -m pytest                    # Run all tests
-python -m compileall -q earthwatch examples tests  # Syntax check
-python -m earthwatch --integrity    # Data reconciliation
-python -m earthwatch --backup ...   # Backup test
-python -m earthwatch --restore ...  # Restore test
+python -m compileall -q vidra examples tests  # Syntax check
+python -m vidra --integrity    # Data reconciliation
+python -m vidra --backup ...   # Backup test
+python -m vidra --restore ...  # Restore test
 ```
 
 ---
@@ -1191,7 +1191,7 @@ python --version
 pip install -e .
 
 # 3. Run with demo data
-python -m earthwatch --demo
+python -m vidra --demo
 
 # 4. Open http://127.0.0.1:8000
 # API docs: http://127.0.0.1:8000/docs
@@ -1199,40 +1199,40 @@ python -m earthwatch --demo
 
 ### Running the Frontend
 ```bash
-cd earthwatch-web
+cd vidra-web
 npm install
 npm run dev
 ```
 
 ### Setting Up Authentication
 ```bash
-export EARTHWATCH_API_KEYS="$(python -c 'import json,secrets; print(json.dumps([{"name":"Operator","role":"admin","token":secrets.token_urlsafe(32)}]))')"
-python -m earthwatch
+export VIDRA_API_KEYS="$(python -c 'import json,secrets; print(json.dumps([{"name":"Operator","role":"admin","token":secrets.token_urlsafe(32)}]))')"
+python -m vidra
 ```
 
 ### Key Commands
 | Command | Purpose |
 |---|---|
-| `python -m earthwatch --demo` | Seed 18 synthetic observations |
-| `python -m earthwatch --check` | Verify assets |
-| `python -m earthwatch --integrity` | Reconcile data |
-| `python -m earthwatch --process-once` | Process queue batch |
-| `python -m earthwatch --reanalyze SITE_ID` | Reanalyze a site |
-| `python -m earthwatch --backup DIR` | Backup data |
-| `python -m earthwatch --restore DIR --data NEW_DIR` | Restore data |
+| `python -m vidra --demo` | Seed 18 synthetic observations |
+| `python -m vidra --check` | Verify assets |
+| `python -m vidra --integrity` | Reconcile data |
+| `python -m vidra --process-once` | Process queue batch |
+| `python -m vidra --reanalyze SITE_ID` | Reanalyze a site |
+| `python -m vidra --backup DIR` | Backup data |
+| `python -m vidra --restore DIR --data NEW_DIR` | Restore data |
 | `python -m pytest` | Run all tests |
-| `python -m earthwatch.production preflight` | Check production prerequisites |
+| `python -m vidra.production preflight` | Check production prerequisites |
 
 ### Adding a New API Route
-1. Create `earthwatch/api/routes/<name>.py` with `router = APIRouter()`
+1. Create `vidra/api/routes/<name>.py` with `router = APIRouter()`
 2. Add `@requires(Role.VIEWER)` (or ANALYST/ADMIN) to all handlers
-3. Register in `earthwatch/api/app.py`: `for router in (..., routes.<name>.router, ...)`
+3. Register in `vidra/api/app.py`: `for router in (..., routes.<name>.router, ...)`
 4. Add tests in `tests/`
 
 ### Adding a New Domain Feature
-1. Implement in `earthwatch/domain/` (no external imports allowed)
+1. Implement in `vidra/domain/` (no external imports allowed)
 2. Add tests in `tests/`
-3. Wire through service layer in `earthwatch/services/`
+3. Wire through service layer in `vidra/services/`
 4. Expose via API route
 
 ---

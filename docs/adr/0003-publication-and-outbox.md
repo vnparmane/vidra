@@ -58,8 +58,8 @@ Only a single observation is published per CLI command. Bulk backfill/checkpoint
 old investigation import, full COG conversion, distributed worker fencing and
 measured ingest-to-search/event latency remain separate work.
 
-Code: `earthwatch/production/catalog_runtime.py`, `analyst_catalog.py`,
-`catalog_schema.sql.txt`; shared rules: `earthwatch/domain/investigations.py`.
+Code: `vidra/production/catalog_runtime.py`, `analyst_catalog.py`,
+`catalog_schema.sql.txt`; shared rules: `vidra/domain/investigations.py`.
 Tests: `tests/test_catalog_production.py` injects publication/outbox failures and
 checks scope/replay contracts. `tests/test_catalog_production_external.py` exercises
 actual replay, concurrent saves/edits, foreign-tenant reads, reopened exports and

@@ -2,7 +2,7 @@ import argparse
 import json
 from pathlib import Path
 
-from earthwatch.demo import DATES, scene_payload
+from vidra.demo import DATES, scene_payload
 
 
 def main():

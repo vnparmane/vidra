@@ -1,4 +1,4 @@
-# Earthwatch
+# Vidra
 
 **Modular, evidence-first Earth-observation investigation — local product + optional production components 0.3.0.**
 
@@ -23,8 +23,8 @@ and ADR 0007. Local persistence is now SQLite schema 5.
 From the repository root, using the already installed Python packages:
 
 ```bash
-python -m earthwatch --check
-python -m earthwatch --demo
+python -m vidra --check
+python -m vidra --demo
 ```
 
 Open `http://127.0.0.1:8000`. Interactive API documentation is at
@@ -34,7 +34,7 @@ explicitly synthetic observations. Omit it to start with an empty catalog.
 No virtual environment, package installation, Node build, API key, or external
 service is required for local workflows. Stop with Ctrl+C; restart preserves data.
 Options include `--port 8080`, `--data another-relative-directory`, and `--no-watch`.
-For direct Uvicorn use: `python -m uvicorn earthwatch.main:create_app --factory`.
+For direct Uvicorn use: `python -m uvicorn vidra.main:create_app --factory`.
 Run **one process/worker**, bound to localhost; importing the application module
 no longer creates directories or a database.
 
@@ -47,7 +47,7 @@ isolated synthetic fixtures; it never seeds or mutates the real catalog. Reviews
 in this preview reset on restart. See `docs/ANALYST_SHELL.md` for workflows and APIs.
 
 ```bash
-python -m earthwatch --data data-shell --no-watch
+python -m vidra --data data-shell --no-watch
 ```
 
 Open `http://127.0.0.1:8000/analyst`. All assets run offline. This is an ES-module
@@ -82,9 +82,9 @@ Full-resolution event/storage integration and operational acceptance remain open
 See `docs/PRODUCTION_STATUS.md` for the precise per-release delivery matrix.
 
 ```bash
-python -m earthwatch.production preflight
-python -m earthwatch.production --data data-production provision --tenant research --name Owner
-python -m earthwatch.production --data data-production serve
+python -m vidra.production preflight
+python -m vidra.production --data data-production provision --tenant research --name Owner
+python -m vidra.production --data data-production serve
 ```
 
 The provision command prints a new secret once. Enter it in the dashboard access
@@ -121,7 +121,7 @@ Default investigations still use the existing deterministic, uncalibrated events
 ## Modular layout
 
 ```text
-earthwatch/
+vidra/
   config.py              Validated runtime configuration and named principals
   domain/                Schemas, spectral indices, geometry, detection, policy
   repositories/          Catalog, event history, durable queue, SQLite migrations
@@ -143,7 +143,7 @@ injected provider, storage, and analysis implementations for integration/testing
 The shipped implementations are local raster storage, SQLite, deterministic
 analysis, and metadata-only Earth Search; other backends are **not** implemented.
 
-Dashboard sources are in `earthwatch/web/assets/*.txt`, including `app.js.txt`,
+Dashboard sources are in `vidra/web/assets/*.txt`, including `app.js.txt`,
 `api.js.txt`, `map.js.txt`, `investigation.js.txt`, and `operations.js.txt`. The server
 serves their real MIME types through a fixed allowlist. The previous workspace
 snapshot omitted the original static directory; transport-friendly text assets
@@ -178,15 +178,15 @@ multi-object association. Human acceptance is separate from machine status.
 ## Access settings
 
 With no API keys configured, the product is an unauthenticated localhost research
-workspace. For named role enforcement, set `EARTHWATCH_API_KEYS` to a JSON list
+workspace. For named role enforcement, set `VIDRA_API_KEYS` to a JSON list
 of objects containing `name`, `role`, and a randomly generated `token` of at least
 32 characters. Roles are `viewer`, `analyst`, or `admin`.
 
 Generate a configuration without hard-coded sample secrets:
 
 ```bash
-export EARTHWATCH_API_KEYS="$(python -c 'import json,secrets; print(json.dumps([{"name":"Operator","role":"admin","token":secrets.token_urlsafe(32)}]))')"
-python -m earthwatch
+export VIDRA_API_KEYS="$(python -c 'import json,secrets; print(json.dumps([{"name":"Operator","role":"admin","token":secrets.token_urlsafe(32)}]))')"
+python -m vidra
 ```
 
 Retrieve your generated token from the environment using your local secret
@@ -225,10 +225,10 @@ per site, 1,000 pending queue tasks, and 4 MiB per request.
 
 ```bash
 python -m pytest
-python -m compileall -q earthwatch examples tests
-python -m earthwatch --integrity
-python -m earthwatch --backup backups/research-snapshot
-python -m earthwatch --restore backups/research-snapshot --data recovered-data
+python -m compileall -q vidra examples tests
+python -m vidra --integrity
+python -m vidra --backup backups/research-snapshot
+python -m vidra --restore backups/research-snapshot --data recovered-data
 ```
 
 Backups include a consistent catalog snapshot and all referenced raster arrays;

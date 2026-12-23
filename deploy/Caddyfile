@@ -1,4 +1,4 @@
-{$EARTHWATCH_DOMAIN:localhost} {
+{$VIDRA_DOMAIN:localhost} {
 	encode gzip
 
 	header {

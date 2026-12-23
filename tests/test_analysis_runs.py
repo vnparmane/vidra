@@ -9,17 +9,17 @@ from uuid import uuid4
 
 import pytest
 
-from earthwatch.demo import scene_payload
-from earthwatch.domain.errors import Conflict, IntegrityFailure
-from earthwatch.domain.models import SceneInput, SiteInput
-from earthwatch.repositories.analysis_runs import AnalysisRunRepository
-from earthwatch.services.catalog.analysis_runs import AnalysisRequest, AnalysisReview
-from earthwatch.services.catalog.catalog_contracts import EditInvestigationInput, SaveInvestigationInput
-from earthwatch.services.analyst.processing import processor_manifest, process_snapshot
-from earthwatch.storage.maintenance import MaintenanceService
-from earthwatch.storage.analysis_artifacts import AnalysisArtifacts
-from earthwatch.production.object_store import S3ObjectStore
-from earthwatch.composition import Store
+from vidra.demo import scene_payload
+from vidra.domain.errors import Conflict, IntegrityFailure
+from vidra.domain.models import SceneInput, SiteInput
+from vidra.repositories.analysis_runs import AnalysisRunRepository
+from vidra.services.catalog.analysis_runs import AnalysisRequest, AnalysisReview
+from vidra.services.catalog.catalog_contracts import EditInvestigationInput, SaveInvestigationInput
+from vidra.services.analyst.processing import processor_manifest, process_snapshot
+from vidra.storage.maintenance import MaintenanceService
+from vidra.storage.analysis_artifacts import AnalysisArtifacts
+from vidra.production.object_store import S3ObjectStore
+from vidra.composition import Store
 
 
 BASE = "/api/analyst"
@@ -105,7 +105,7 @@ def test_manifest_mismatch_and_corrupt_inputs_do_not_publish(workspace):
     store = Store(workspace)
     saved = saved_series(store, 1)
     run = request_run(store, saved)
-    with patch("earthwatch.services.catalog.analysis_runs.processor_manifest", return_value={}):
+    with patch("vidra.services.catalog.analysis_runs.processor_manifest", return_value={}):
         result = store.analysis_runs.once()
     assert result["state"] == "retry" and result["error_type"] == "ValueError"
     repository = store.analysis_runs.repository
@@ -223,7 +223,7 @@ def test_restore_requeues_exhausted_active_lease_with_history(workspace):
 def test_worker_cli_and_reproduction_report(workspace):
     store = Store(workspace)
     run = request_run(store, saved_series(store, 3))
-    command = [sys.executable, "-m", "earthwatch.production", "--data", workspace]
+    command = [sys.executable, "-m", "vidra.production", "--data", workspace]
     worker = subprocess.run(command + ["analysis-once"], capture_output=True, text=True, timeout=30)
     assert worker.returncode == 0, worker.stderr
     assert json.loads(worker.stdout)["state"] == "complete"

@@ -29,14 +29,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: earthwatch-web
+        working-directory: vidra-web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: earthwatch-web/package-lock.json
+          cache-dependency-path: vidra-web/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Security audit

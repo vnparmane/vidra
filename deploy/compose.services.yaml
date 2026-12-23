@@ -1,25 +1,25 @@
-name: earthwatch-services
+name: vidra-services
 services:
   postgis:
-    image: ${EARTHWATCH_POSTGIS_IMAGE:?Set a reviewed PostGIS image pinned by digest}
+    image: ${VIDRA_POSTGIS_IMAGE:?Set a reviewed PostGIS image pinned by digest}
     environment:
-      POSTGRES_DB: earthwatch
-      POSTGRES_USER: earthwatch_migrator
-      POSTGRES_PASSWORD: ${EARTHWATCH_POSTGRES_PASSWORD:?Supply a non-default secret}
+      POSTGRES_DB: vidra
+      POSTGRES_USER: vidra_migrator
+      POSTGRES_PASSWORD: ${VIDRA_POSTGRES_PASSWORD:?Supply a non-default secret}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgis-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U earthwatch_migrator -d earthwatch"]
+      test: ["CMD-SHELL", "pg_isready -U vidra_migrator -d vidra"]
       interval: 10s
       timeout: 5s
       retries: 10
     restart: unless-stopped
   qdrant:
-    image: ${EARTHWATCH_QDRANT_IMAGE:?Set a reviewed Qdrant image pinned by digest}
+    image: ${VIDRA_QDRANT_IMAGE:?Set a reviewed Qdrant image pinned by digest}
     environment:
-      QDRANT__SERVICE__API_KEY: ${EARTHWATCH_QDRANT_API_KEY:?Supply a non-default secret}
+      QDRANT__SERVICE__API_KEY: ${VIDRA_QDRANT_API_KEY:?Supply a non-default secret}
     ports:
       - "127.0.0.1:6333:6333"
     volumes:

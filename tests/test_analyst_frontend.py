@@ -26,7 +26,7 @@ def test_analyst_module_runtime_and_static_accessibility(workspace):
         pytest.skip("Deno is unavailable; analyst browser-module checks cannot run")
     target = Path(workspace) / "analyst-browser"
     target.mkdir()
-    root = Path("earthwatch/web/analyst")
+    root = Path("vidra/web/analyst")
     for source in root.glob("*.js.txt"):
         (target / source.name.removesuffix(".txt")).write_text(source.read_text())
     parser = PageIdentifiers()

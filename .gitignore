@@ -24,10 +24,10 @@ digest.txt
 manifest.xml
 
 # Node / Next.js frontend build output
-earthwatch-web/node_modules/
-earthwatch-web/.next/
-earthwatch-web/out/
-earthwatch-web/next-env.d.ts
+vidra-web/node_modules/
+vidra-web/.next/
+vidra-web/out/
+vidra-web/next-env.d.ts
 
 # Local tooling
 .pytest_cache/

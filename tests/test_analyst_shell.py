@@ -6,12 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from earthwatch.api.app import create_app
-from earthwatch.config import Principal, Settings
-from earthwatch.production.tenancy import TenantManager
-from earthwatch.services.shell.contracts import SearchInput
-from earthwatch.services.shell.services import AnalystWorkspaces, MockAnalystBackend
-from earthwatch.web.assets import ANALYST_ASSETS
+from vidra.api.app import create_app
+from vidra.config import Principal, Settings
+from vidra.production.tenancy import TenantManager
+from vidra.services.shell.contracts import SearchInput
+from vidra.services.shell.services import AnalystWorkspaces, MockAnalystBackend
+from vidra.web.assets import ANALYST_ASSETS
 
 
 BASE = "/api/analyst"

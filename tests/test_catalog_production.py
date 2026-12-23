@@ -8,19 +8,19 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from earthwatch.api.app import create_app
-from earthwatch.common import fingerprint
-from earthwatch.demo import scene_payload
-from earthwatch.domain.errors import BackendUnavailable, Conflict, IntegrityFailure, NotFound
-from earthwatch.domain.investigations import new_investigation
-from earthwatch.domain.models import SceneInput, SiteInput
-from earthwatch.production.analyst_catalog import PostgisAnalystRepository
-from earthwatch.production.catalog_runtime import PostgisCatalogWorkspaces, S3PreparedGridStorage, publish_prepared_scene
-from earthwatch.production.object_store import S3ObjectStore
-from earthwatch.production.postgis import PostgisCatalog
-from earthwatch.production.tenancy import TenantManager
-from earthwatch.services.catalog.catalog_contracts import CatalogSearchInput, EditInvestigationInput, SaveInvestigationInput
-from earthwatch.composition import Store
+from vidra.api.app import create_app
+from vidra.common import fingerprint
+from vidra.demo import scene_payload
+from vidra.domain.errors import BackendUnavailable, Conflict, IntegrityFailure, NotFound
+from vidra.domain.investigations import new_investigation
+from vidra.domain.models import SceneInput, SiteInput
+from vidra.production.analyst_catalog import PostgisAnalystRepository
+from vidra.production.catalog_runtime import PostgisCatalogWorkspaces, S3PreparedGridStorage, publish_prepared_scene
+from vidra.production.object_store import S3ObjectStore
+from vidra.production.postgis import PostgisCatalog
+from vidra.production.tenancy import TenantManager
+from vidra.services.catalog.catalog_contracts import CatalogSearchInput, EditInvestigationInput, SaveInvestigationInput
+from vidra.composition import Store
 
 
 class Rows:
@@ -253,7 +253,7 @@ def test_opt_in_remote_api_uses_authenticated_tenant_without_local_fallback(work
     workspaces = PostgisCatalogWorkspaces(PostgisCatalog(connect=lambda: connection), "fixture-bucket", object_client=MemoryObjects())
     with pytest.raises(ValueError, match="tenant authentication"):
         create_app(workspace + "/invalid", watch=False, catalog_workspaces=workspaces)
-    from earthwatch.config import Settings
+    from vidra.config import Settings
     with TestClient(create_app(settings=Settings(data_dir=workspace + "/system", watch=False, enable_demo_routes=True), tenancy=manager, catalog_workspaces=workspaces)) as client:
         assert client.get("/api/analyst/catalog/workspace").status_code == 401
         headers = {"Authorization": "Bearer " + token}
@@ -268,7 +268,7 @@ def test_opt_in_remote_api_uses_authenticated_tenant_without_local_fallback(work
 
 def test_schema_defines_scoped_keys_retention_references_and_forced_rls():
     from pathlib import Path
-    schema = Path("earthwatch/production/catalog_schema.sql.txt").read_text()
+    schema = Path("vidra/production/catalog_schema.sql.txt").read_text()
     for table in ("scopes", "assets", "observations", "investigations", "versions", "memberships", "outbox"):
         assert "CREATE TABLE IF NOT EXISTS ew_catalog_" + table in schema
         assert "'ew_catalog_" + table + "'" in schema

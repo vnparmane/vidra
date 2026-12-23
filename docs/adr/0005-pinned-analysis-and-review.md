@@ -69,9 +69,9 @@ Extension, 2026-09-15: ADR 0006 adds explicit preview-and-accept evidence refres
 Its new investigation revisions use the stale-source behavior here without
 rewriting any existing run/review or automatically queueing replacement analysis.
 
-Code: `earthwatch/repositories/analysis_runs.py`,
-`earthwatch/services/analyst/analysis_runs.py`, `processing.py`,
-`earthwatch/storage/analysis_artifacts.py`, `maintenance.py`, catalog API/UI and
+Code: `vidra/repositories/analysis_runs.py`,
+`vidra/services/analyst/analysis_runs.py`, `processing.py`,
+`vidra/storage/analysis_artifacts.py`, `maintenance.py`, catalog API/UI and
 the SQLite/PostGIS migrations.
 
 Tests cover idempotent/concurrent request and review, stale source revisions,

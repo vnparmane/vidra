@@ -31,7 +31,7 @@ existing Python runtime; optional service drivers must be provisioned elsewhere.
    PostgreSQL PITR, S3 version recovery and Qdrant snapshot restore need independent
    volume-scale drills. Never infer disaster recovery from a template.
 
-Webhooks: configure an HTTPS destination and `EARTHWATCH_WEBHOOK_SECRET` in the
+Webhooks: configure an HTTPS destination and `VIDRA_WEBHOOK_SECRET` in the
 operator environment. Schedule `deliver-once` regularly; each invocation syncs
 up to 1000 durable source alerts then attempts one delivery. Receiver verifies
 HMAC-SHA256(timestamp + '.' + exact body), accepts a bounded timestamp skew and

@@ -1,8 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from earthwatch.config import Principal, Settings
-from earthwatch.main import create_app
+from vidra.config import Principal, Settings
+from vidra.main import create_app
 
 
 TOKENS = {role: role.ljust(40, '_') for role in ('viewer', 'analyst', 'admin')}
@@ -86,7 +86,7 @@ def test_invalid_configuration_fails_at_startup(workspace, monkeypatch):
         Settings(data_dir='../outside')
     with pytest.raises(ValueError):
         Settings(data_dir=workspace, principals=(Principal('first', 'viewer', 'x' * 40), Principal('second', 'admin', 'x' * 40)))
-    monkeypatch.setenv('EARTHWATCH_API_KEYS', '{"invalid":true}')
+    monkeypatch.setenv('VIDRA_API_KEYS', '{"invalid":true}')
     with pytest.raises(ValueError):
         Settings.from_env(data_dir=workspace)
 
@@ -99,21 +99,21 @@ def test_openapi_describes_auth_without_exposing_tokens(protected):
 
 
 def test_unauthenticated_startup_requires_explicit_loopback_dev_flag(workspace, monkeypatch):
-    monkeypatch.delenv('EARTHWATCH_API_KEYS', raising=False)
-    monkeypatch.delenv('EARTHWATCH_ALLOW_INSECURE_DEV', raising=False)
-    monkeypatch.delenv('EARTHWATCH_HOST', raising=False)
+    monkeypatch.delenv('VIDRA_API_KEYS', raising=False)
+    monkeypatch.delenv('VIDRA_ALLOW_INSECURE_DEV', raising=False)
+    monkeypatch.delenv('VIDRA_HOST', raising=False)
     with pytest.raises(ValueError, match='Authentication is required'):
         create_app(workspace, watch=False)
 
     with pytest.raises(ValueError, match='loopback bind address'):
         Settings(data_dir=workspace, allow_insecure_local_dev=True, bind_host='0.0.0.0')
 
-    monkeypatch.setenv('EARTHWATCH_ALLOW_INSECURE_DEV', '1')
-    monkeypatch.setenv('EARTHWATCH_HOST', '0.0.0.0')
+    monkeypatch.setenv('VIDRA_ALLOW_INSECURE_DEV', '1')
+    monkeypatch.setenv('VIDRA_HOST', '0.0.0.0')
     with pytest.raises(ValueError, match='loopback bind address'):
         Settings.from_env(data_dir=workspace, watch=False)
 
-    monkeypatch.setenv('EARTHWATCH_HOST', '127.0.0.1')
+    monkeypatch.setenv('VIDRA_HOST', '127.0.0.1')
     with TestClient(create_app(workspace, watch=False)) as client:
         assert client.get('/api/health').status_code == 200
 

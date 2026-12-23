@@ -72,7 +72,7 @@ changing investigation or credentials. Browser reload clears in-memory retry
 state; callers must retain the displayed request ID to use the recovery endpoint,
 or inspect saved revisions and runs. No bearer credentials are persisted.
 
-Code: `earthwatch/repositories/analysis_runs.py`, local/PostGIS analyst repository
+Code: `vidra/repositories/analysis_runs.py`, local/PostGIS analyst repository
 transaction helpers, SQLite/PostGIS workflow schemas, catalog service/contracts,
 API/security and catalog browser module. `tests/test_atomic_refresh.py` covers
 actual local rollback, concurrency, replay, quota rejection, migration and

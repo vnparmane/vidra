@@ -1,4 +1,4 @@
-name: earthwatch-app
+name: vidra-app
 
 services:
   backend:
@@ -6,23 +6,23 @@ services:
       context: ..
       dockerfile: Dockerfile
     environment:
-      EARTHWATCH_DATA: /data
-      EARTHWATCH_HOST: 0.0.0.0
-      EARTHWATCH_FORWARDED_ALLOW_IPS: "*"
-      EARTHWATCH_MODE: ${EARTHWATCH_MODE:-local}
-      EARTHWATCH_CATALOG_BACKEND: ${EARTHWATCH_CATALOG_BACKEND:-local}
-      EARTHWATCH_POSTGRES_DSN: ${EARTHWATCH_POSTGRES_DSN:-}
-      EARTHWATCH_S3_BUCKET: ${EARTHWATCH_S3_BUCKET:-}
-      EARTHWATCH_S3_ENDPOINT_URL: ${EARTHWATCH_S3_ENDPOINT_URL:-}
-      EARTHWATCH_QDRANT_URL: ${EARTHWATCH_QDRANT_URL:-}
-      EARTHWATCH_QDRANT_API_KEY: ${EARTHWATCH_QDRANT_API_KEY:-}
-      EARTHWATCH_EMBEDDING_URL: ${EARTHWATCH_EMBEDDING_URL:-}
-      EARTHWATCH_EMBEDDING_API_KEY: ${EARTHWATCH_EMBEDDING_API_KEY:-}
-      EARTHWATCH_API_KEYS: ${EARTHWATCH_API_KEYS:?Supply JSON API keys before starting}
-      EARTHWATCH_ALLOWED_HOSTS: ${EARTHWATCH_ALLOWED_HOSTS:?Supply public domain hostnames}
-      EARTHWATCH_ALLOWED_ORIGINS: ${EARTHWATCH_ALLOWED_ORIGINS:?Supply public frontend origins}
+      VIDRA_DATA: /data
+      VIDRA_HOST: 0.0.0.0
+      VIDRA_FORWARDED_ALLOW_IPS: "*"
+      VIDRA_MODE: ${VIDRA_MODE:-local}
+      VIDRA_CATALOG_BACKEND: ${VIDRA_CATALOG_BACKEND:-local}
+      VIDRA_POSTGRES_DSN: ${VIDRA_POSTGRES_DSN:-}
+      VIDRA_S3_BUCKET: ${VIDRA_S3_BUCKET:-}
+      VIDRA_S3_ENDPOINT_URL: ${VIDRA_S3_ENDPOINT_URL:-}
+      VIDRA_QDRANT_URL: ${VIDRA_QDRANT_URL:-}
+      VIDRA_QDRANT_API_KEY: ${VIDRA_QDRANT_API_KEY:-}
+      VIDRA_EMBEDDING_URL: ${VIDRA_EMBEDDING_URL:-}
+      VIDRA_EMBEDDING_API_KEY: ${VIDRA_EMBEDDING_API_KEY:-}
+      VIDRA_API_KEYS: ${VIDRA_API_KEYS:?Supply JSON API keys before starting}
+      VIDRA_ALLOWED_HOSTS: ${VIDRA_ALLOWED_HOSTS:?Supply public domain hostnames}
+      VIDRA_ALLOWED_ORIGINS: ${VIDRA_ALLOWED_ORIGINS:?Supply public frontend origins}
     volumes:
-      - earthwatch_data:/data
+      - vidra_data:/data
     expose:
       - "8000"
     healthcheck:
@@ -35,12 +35,12 @@ services:
 
   web:
     build:
-      context: ../earthwatch-web
+      context: ../vidra-web
       dockerfile: Dockerfile
       args:
-        EARTHWATCH_BACKEND_URL: http://backend:8000
+        VIDRA_BACKEND_URL: http://backend:8000
     environment:
-      EARTHWATCH_BACKEND_URL: http://backend:8000
+      VIDRA_BACKEND_URL: http://backend:8000
     depends_on:
       backend:
         condition: service_healthy
@@ -57,7 +57,7 @@ services:
   caddy:
     image: caddy:2-alpine
     environment:
-      EARTHWATCH_DOMAIN: ${EARTHWATCH_DOMAIN:?Supply public domain name}
+      VIDRA_DOMAIN: ${VIDRA_DOMAIN:?Supply public domain name}
     ports:
       - "80:80"
       - "443:443"
@@ -78,6 +78,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  earthwatch_data:
+  vidra_data:
   caddy_data:
   caddy_config:

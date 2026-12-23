@@ -6,14 +6,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from earthwatch.api.app import create_app
-from earthwatch.web.assets import ASSETS, check_assets
+from vidra.api.app import create_app
+from vidra.web.assets import ASSETS, check_assets
 
 
 def test_all_declared_assets_and_module_imports_are_complete():
     assert check_assets()['assets'] == 8
     import re
-    root = Path('earthwatch/web/assets')
+    root = Path('vidra/web/assets')
     for name in ASSETS:
         text = (root / (name + '.txt')).read_text(encoding='utf-8')
         assert text.strip()
@@ -24,7 +24,7 @@ def test_all_declared_assets_and_module_imports_are_complete():
 
 def test_domain_does_not_depend_on_http_or_database():
     forbidden = {'fastapi', 'starlette', 'httpx', 'sqlite3', 'repositories', 'services', 'storage', 'api'}
-    for path in Path('earthwatch/domain').rglob('*.py'):
+    for path in Path('vidra/domain').rglob('*.py'):
         tree = ast.parse(path.read_text(encoding='utf-8'))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -38,8 +38,8 @@ def test_domain_does_not_depend_on_http_or_database():
 
 def test_application_import_has_no_filesystem_side_effects(workspace):
     location = str(Path(workspace) / 'must-not-exist')
-    environment = {**os.environ, 'EARTHWATCH_DATA': location}
-    result = subprocess.run([sys.executable, '-c', 'import earthwatch.main'], env=environment,
+    environment = {**os.environ, 'VIDRA_DATA': location}
+    result = subprocess.run([sys.executable, '-c', 'import vidra.main'], env=environment,
                             capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr
     assert not Path(location).exists()
@@ -54,7 +54,7 @@ def test_provider_and_analyzer_are_injectable(workspace):
         def analyze(self, site, scenes):
             return [], []
 
-    from earthwatch.config import Settings
+    from vidra.config import Settings
     settings = Settings(data_dir=workspace, watch=False, allow_insecure_local_dev=True, enable_demo_routes=True)
     with TestClient(create_app(settings=settings, provider=FakeProvider(), analyzer=EmptyAnalyzer())) as client:
         response = client.post('/api/discover', json={'name': 'adapter', 'bbox': [1, 1, 2, 2],

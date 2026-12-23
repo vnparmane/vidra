@@ -5,8 +5,8 @@ import httpx
 import numpy as np
 import pytest
 
-from earthwatch.domain.errors import ProviderUnavailable
-from earthwatch.production.ingest import (
+from vidra.domain.errors import ProviderUnavailable
+from vidra.production.ingest import (
     MAX_COG_WINDOW_PIXELS,
     SceneCandidate,
     _reproject_cog_window,
@@ -42,7 +42,7 @@ def test_validate_cog_href_accepts_default_and_configured_hosts(monkeypatch):
     allowed = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/1/B04.tif"
     assert _validate_cog_href(allowed) == allowed
 
-    monkeypatch.setenv("EARTHWATCH_COG_ALLOWED_HOSTS", "cogs.internal.example")
+    monkeypatch.setenv("VIDRA_COG_ALLOWED_HOSTS", "cogs.internal.example")
     custom = "https://cogs.internal.example/tile.tif"
     assert _validate_cog_href(custom) == custom
 
@@ -143,9 +143,9 @@ def test_discover_scenes_validates_timestamps_and_malformed_items():
 def test_ingest_candidate_and_ingest_aoi_with_mocked_cog(monkeypatch, tmp_path):
     rasterio = pytest.importorskip("rasterio")
     from rasterio.transform import from_bounds
-    from earthwatch.composition import Store
-    from earthwatch.config import Settings
-    from earthwatch.domain.models import SiteInput
+    from vidra.composition import Store
+    from vidra.config import Settings
+    from vidra.domain.models import SiteInput
 
     store = Store(settings=Settings(data_dir=str(tmp_path / "data"), watch=False))
     site = store.create_site(SiteInput(name="Test AOI", bbox=[77.5, 12.9, 77.6, 13.0]))
@@ -166,7 +166,7 @@ def test_ingest_candidate_and_ingest_aoi_with_mocked_cog(monkeypatch, tmp_path):
             dst.write(data, 1)
         return dest
 
-    monkeypatch.setattr("earthwatch.production.ingest._windowed_cog_subset", fake_subset)
+    monkeypatch.setattr("vidra.production.ingest._windowed_cog_subset", fake_subset)
 
     candidate = SceneCandidate(
         scene_id="S2A_TEST_001",

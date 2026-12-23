@@ -7,11 +7,11 @@ import httpx
 import numpy as np
 import pytest
 
-from earthwatch.production.contracts import SceneRecord
-from earthwatch.production.gis import decode_quality, harmonize, measure_registration, scale_reflectance, shift_grid
-from earthwatch.production.object_store import S3ObjectStore
-from earthwatch.production.postgis import PostgisCatalog, PostgresTaskQueue
-from earthwatch.production.stac import StacBackfill
+from vidra.production.contracts import SceneRecord
+from vidra.production.gis import decode_quality, harmonize, measure_registration, scale_reflectance, shift_grid
+from vidra.production.object_store import S3ObjectStore
+from vidra.production.postgis import PostgisCatalog, PostgresTaskQueue
+from vidra.production.stac import StacBackfill
 
 
 QUERY = {"name": "test", "bbox": [72, 23, 73, 24], "start": "2024-01-01T00:00:00Z", "end": "2025-01-01T00:00:00Z"}
@@ -222,7 +222,7 @@ def test_stac_pagination_cycle_is_detected_across_restarts(workspace):
 
 
 def test_stac_normalization_requires_explicit_resolution_and_projection():
-    from earthwatch.production.pipeline import normalize_stac
+    from vidra.production.pipeline import normalize_stac
     feature = {**item("scene"), "bbox": [72, 23, 73, 24], "properties": {"datetime": "2024-01-01T00:00:00Z", "platform": "sentinel-2a", "eo:cloud_cover": 2},
                "assets": {"red": {"href": "https://assets.example/red.tif", "type": "image/tiff"}}}
     with pytest.raises(ValueError):
@@ -233,7 +233,7 @@ def test_stac_normalization_requires_explicit_resolution_and_projection():
 
 
 def test_reference_dataset_rejects_unapproved_or_wrong_crs():
-    from earthwatch.production.datasets import ReferenceDatasets
+    from vidra.production.datasets import ReferenceDatasets
     connection = RecordingConnection()
     datasets = ReferenceDatasets(PostgisCatalog(connect=lambda: connection))
     collection = {"type": "FeatureCollection", "features": [{"type": "Feature", "id": "one", "geometry": {"type": "Polygon", "coordinates": [[[1000, 2000], [1001, 2000], [1001, 2001], [1000, 2000]]]}, "properties": {}}]}
@@ -246,7 +246,7 @@ def test_reference_dataset_rejects_unapproved_or_wrong_crs():
 @pytest.mark.parametrize("dependency,operation", [
     ("psycopg", lambda: PostgisCatalog("postgresql://configured-but-driver-missing")),
     ("boto3", lambda: S3ObjectStore("test-bucket", "tenant")),
-    ("rasterio", lambda: __import__("earthwatch.production.gis", fromlist=["CogPreprocessor"]).CogPreprocessor().prepare({}, {}, "missing.tif", "sentinel-2-scl")),
+    ("rasterio", lambda: __import__("vidra.production.gis", fromlist=["CogPreprocessor"]).CogPreprocessor().prepare({}, {}, "missing.tif", "sentinel-2-scl")),
 ])
 def test_missing_optional_dependencies_fail_without_fallback(monkeypatch, dependency, operation):
     import sys

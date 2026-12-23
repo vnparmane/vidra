@@ -23,10 +23,10 @@ def test_frontend_runtime_regressions(workspace):
         pytest.skip('Deno is not installed; browser-module runtime checks unavailable')
     target = Path(workspace) / 'frontend'
     target.mkdir()
-    for path in Path('earthwatch/web/assets').glob('*.js.txt'):
+    for path in Path('vidra/web/assets').glob('*.js.txt'):
         (target / path.name.removesuffix('.txt')).write_text(path.read_text())
     parser = IdentifierParser()
-    parser.feed(Path('earthwatch/web/assets/index.html.txt').read_text())
+    parser.feed(Path('vidra/web/assets/index.html.txt').read_text())
     (target / 'fixture.js').write_text('export const ids = ' + json.dumps(parser.identifiers) + ';\n')
     (target / 'frontend_test.js').write_text(Path('tests/frontend_test.js.txt').read_text())
     checked = subprocess.run(['deno', 'check', '--no-config', '--no-remote', '--no-npm', str(target / 'app.js')],

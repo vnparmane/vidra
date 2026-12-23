@@ -6,13 +6,13 @@ from uuid import uuid4
 
 import pytest
 
-from earthwatch.demo import scene_payload
-from earthwatch.domain.errors import BackendUnavailable, Conflict
-from earthwatch.domain.evidence_refresh import apply_refresh, preview_refresh
-from earthwatch.domain.models import SceneInput, SiteInput
-from earthwatch.production.analyst_catalog import PostgisAnalystRepository
-from earthwatch.services.catalog.catalog_contracts import EditInvestigationInput, RefreshEvidenceInput, SaveInvestigationInput
-from earthwatch.composition import Store
+from vidra.demo import scene_payload
+from vidra.domain.errors import BackendUnavailable, Conflict
+from vidra.domain.evidence_refresh import apply_refresh, preview_refresh
+from vidra.domain.models import SceneInput, SiteInput
+from vidra.production.analyst_catalog import PostgisAnalystRepository
+from vidra.services.catalog.catalog_contracts import EditInvestigationInput, RefreshEvidenceInput, SaveInvestigationInput
+from vidra.composition import Store
 from tests.test_analysis_runs import request_run, review_payload, saved_series
 from tests.test_catalog_production import ScriptedConnection
 

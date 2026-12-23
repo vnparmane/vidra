@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-from earthwatch.demo import scene_payload
-from earthwatch.domain.errors import IntegrityFailure
-from earthwatch.domain.models import SceneInput, SiteInput
-from earthwatch.storage.maintenance import MaintenanceService
-from earthwatch.composition import Store
+from vidra.demo import scene_payload
+from vidra.domain.errors import IntegrityFailure
+from vidra.domain.models import SceneInput, SiteInput
+from vidra.storage.maintenance import MaintenanceService
+from vidra.composition import Store
 
 
 def test_reconciliation_detects_missing_corrupt_and_orphans(client, site):
@@ -143,7 +143,7 @@ def test_backup_missing_required_raster_is_rejected_even_with_valid_manifest(wor
     assert not Path(target).exists()
 
 
-@pytest.mark.parametrize('manifest', [None, [], {'format': 'earthwatch-backup-v1', 'files': None}])
+@pytest.mark.parametrize('manifest', [None, [], {'format': 'vidra-backup-v1', 'files': None}])
 def test_malformed_backup_manifest_fails_cleanly(workspace, manifest):
     folder = Path(workspace) / 'bad-backup'
     folder.mkdir()

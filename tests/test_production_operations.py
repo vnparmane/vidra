@@ -10,12 +10,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from earthwatch.api.app import create_app
-from earthwatch.demo import seed_demo
-from earthwatch.production.delivery import WebhookOutbox
-from earthwatch.production.operations import DistributedWorker, ResourceBudget, preflight, retention_plan
-from earthwatch.production.tenancy import IdentityRegistry, TenantManager
-from earthwatch.composition import Store
+from vidra.api.app import create_app
+from vidra.demo import seed_demo
+from vidra.production.delivery import WebhookOutbox
+from vidra.production.operations import DistributedWorker, ResourceBudget, preflight, retention_plan
+from vidra.production.tenancy import IdentityRegistry, TenantManager
+from vidra.composition import Store
 
 
 def authorization(token):
@@ -47,7 +47,7 @@ def test_tenant_end_to_end_isolation_roles_key_lifecycle_and_restart(workspace):
     manager = TenantManager(root / "runtime", watch=False)
     first = manager.identities.provision("alpha", "Owner A")
     second = manager.identities.provision("beta", "Owner B")
-    from earthwatch.config import Settings
+    from vidra.config import Settings
     with TestClient(create_app(settings=Settings(data_dir=str(root / "system"), watch=False, enable_demo_routes=True), tenancy=manager)) as client:
         assert client.get("/api/capabilities").json()["auth_required"]
         assert client.get("/api/sites").status_code == 401
@@ -67,7 +67,7 @@ def test_tenant_end_to_end_isolation_roles_key_lifecycle_and_restart(workspace):
         assert client.post(f"/api/access/keys/{key['key_id']}/revoke", headers=authorization(second["token"])).status_code == 422
         assert client.post(f"/api/access/keys/{key['key_id']}/revoke", headers=authorization(first["token"])).status_code == 200
         assert client.get("/api/sites", headers=authorization(key["token"])).status_code == 401
-        assert "earthwatch_catalog_scenes" in client.get("/api/metrics", headers=authorization(first["token"])).text
+        assert "vidra_catalog_scenes" in client.get("/api/metrics", headers=authorization(first["token"])).text
     restarted = TenantManager(root / "runtime", watch=False)
     with TestClient(create_app(root / "system", watch=False, tenancy=restarted)) as client:
         assert client.get("/api/health", headers=authorization(first["token"])).json()["counts"]["scenes"] == 18
@@ -95,9 +95,9 @@ def test_outbox_deduplicates_signs_retries_and_restarts(workspace):
 
     def respond(request):
         requests.append(request)
-        stamp = request.headers["X-Earthwatch-Timestamp"]
+        stamp = request.headers["X-Vidra-Timestamp"]
         expected = hmac.new(secret.encode(), stamp.encode() + b"." + request.content, hashlib.sha256).hexdigest()
-        assert request.headers["X-Earthwatch-Signature"] == "sha256=" + expected
+        assert request.headers["X-Vidra-Signature"] == "sha256=" + expected
         return httpx.Response(503 if len(requests) == 1 else 204)
 
     transport = httpx.MockTransport(respond)
@@ -169,7 +169,7 @@ def test_preflight_does_not_claim_services_or_production_acceptance():
 
 
 def test_production_cli_preflight_and_provision(workspace):
-    command = [sys.executable, "-m", "earthwatch.production", "--data", workspace]
+    command = [sys.executable, "-m", "vidra.production", "--data", workspace]
     result = subprocess.run(command + ["preflight"], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout)["production_accepted"] is False
     result = subprocess.run(command + ["provision", "--tenant", "cli-tenant", "--name", "Operator"], capture_output=True, text=True, check=True)
@@ -207,7 +207,7 @@ def test_expired_delivery_lease_cannot_acknowledge(workspace):
 
 
 def test_model_registry_rejects_symlink_directory(workspace):
-    from earthwatch.production.learning import ModelRegistry
+    from vidra.production.learning import ModelRegistry
     root = Path(workspace)
     (root / "elsewhere").mkdir()
     try:

@@ -28,7 +28,7 @@ def test_catalog_frontend_runtime(workspace):
         pytest.skip("Deno unavailable; catalog browser-module verification is open")
     target = Path(workspace) / "catalog-browser"
     target.mkdir()
-    (target / "app.js").write_text(Path("earthwatch/web/catalog/app.js.txt").read_text())
+    (target / "app.js").write_text(Path("vidra/web/catalog/app.js.txt").read_text())
     (target / "catalog_test.js").write_text(Path("tests/catalog_frontend_test.js.txt").read_text())
     for arguments in (["check", str(target / "app.js")], ["test", str(target / "catalog_test.js")]):
         command = ["deno", arguments[0], "--no-config", "--no-remote", "--no-npm", arguments[1]]

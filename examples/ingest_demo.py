@@ -1,17 +1,17 @@
-"""Run the Sentinel-2 COG ingestion vertical slice against a local Earthwatch store."""
+"""Run the Sentinel-2 COG ingestion vertical slice against a local Vidra store."""
 import os
 
-from earthwatch.composition import Store
-from earthwatch.config import Settings
-from earthwatch.domain.models import SiteInput
-from earthwatch.production.ingest import ingest_aoi
+from vidra.composition import Store
+from vidra.config import Settings
+from vidra.domain.models import SiteInput
+from vidra.production.ingest import ingest_aoi
 
 BBOX = [77.5400, 12.9200, 77.6000, 12.9700]  # Bangalore construction
 START = "2024-01-01T00:00:00Z"
 END = "2024-06-30T23:59:59Z"
 
 if __name__ == "__main__":
-    settings = Settings.from_env(data_dir=os.environ.get("EARTHWATCH_DATA", "data"), watch=False)
+    settings = Settings.from_env(data_dir=os.environ.get("VIDRA_DATA", "data"), watch=False)
     store = Store(settings=settings)
     sites = store.sites()
     if sites:

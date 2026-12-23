@@ -1,0 +1,60 @@
+CREATE TABLE IF NOT EXISTS ew_catalog_deliveries (
+ tenant_id text NOT NULL, consumer_id text NOT NULL, record_id text NOT NULL,
+ state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','retry','complete','failed')),
+ attempts integer NOT NULL DEFAULT 0, lease_token text, lease_until timestamptz,
+ available_at timestamptz NOT NULL DEFAULT now(), last_error text,
+ PRIMARY KEY(tenant_id,consumer_id,record_id),
+ FOREIGN KEY(tenant_id,record_id) REFERENCES ew_catalog_outbox(tenant_id,record_id)
+);
+CREATE INDEX IF NOT EXISTS ew_catalog_deliveries_ready ON ew_catalog_deliveries(tenant_id,consumer_id,state,available_at);
+CREATE TABLE IF NOT EXISTS ew_catalog_series (
+ tenant_id text NOT NULL, consumer_id text NOT NULL, series_id text NOT NULL, site_id text NOT NULL,
+ document jsonb NOT NULL, PRIMARY KEY(tenant_id,consumer_id,series_id)
+);
+CREATE INDEX IF NOT EXISTS ew_catalog_series_site ON ew_catalog_series(tenant_id,consumer_id,site_id);
+CREATE TABLE IF NOT EXISTS ew_catalog_investigation_views (
+ tenant_id text NOT NULL, consumer_id text NOT NULL, investigation_id text NOT NULL, document jsonb NOT NULL,
+ PRIMARY KEY(tenant_id,consumer_id,investigation_id),
+ FOREIGN KEY(tenant_id,investigation_id) REFERENCES ew_catalog_investigations(tenant_id,investigation_id)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_analysis_runs (
+ tenant_id text NOT NULL, run_id text NOT NULL, investigation_id text NOT NULL,
+ investigation_revision integer NOT NULL,
+ state text NOT NULL CHECK(state IN ('queued','running','retry','complete','failed','cancelled')),
+ attempts integer NOT NULL DEFAULT 0, available_at double precision NOT NULL,
+ lease_token text, lease_until double precision, document text NOT NULL,
+ result text, result_digest text, last_error text,
+ PRIMARY KEY(tenant_id,run_id),
+ FOREIGN KEY(tenant_id,investigation_id) REFERENCES ew_catalog_investigations(tenant_id,investigation_id)
+);
+CREATE INDEX IF NOT EXISTS ew_catalog_analysis_ready ON ew_catalog_analysis_runs(tenant_id,state,available_at);
+CREATE TABLE IF NOT EXISTS ew_catalog_analysis_run_events (
+ tenant_id text NOT NULL, run_id text NOT NULL, sequence integer NOT NULL, document text NOT NULL,
+ PRIMARY KEY(tenant_id,run_id,sequence),
+ FOREIGN KEY(tenant_id,run_id) REFERENCES ew_catalog_analysis_runs(tenant_id,run_id)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_analysis_run_reviews (
+ tenant_id text NOT NULL, run_id text NOT NULL, revision integer NOT NULL, document text NOT NULL,
+ PRIMARY KEY(tenant_id,run_id,revision),
+ FOREIGN KEY(tenant_id,run_id) REFERENCES ew_catalog_analysis_runs(tenant_id,run_id)
+);
+CREATE TABLE IF NOT EXISTS ew_catalog_analysis_refresh_requests (
+ tenant_id text NOT NULL, request_id text NOT NULL, request_digest text NOT NULL,
+ investigation_id text NOT NULL, investigation_revision integer NOT NULL,
+ run_id text NOT NULL, created_by text NOT NULL, created_at text NOT NULL,
+ PRIMARY KEY(tenant_id,request_id),
+ FOREIGN KEY(tenant_id,investigation_id,investigation_revision) REFERENCES ew_catalog_versions(tenant_id,investigation_id,revision),
+ FOREIGN KEY(tenant_id,run_id) REFERENCES ew_catalog_analysis_runs(tenant_id,run_id)
+);
+DO $$
+DECLARE table_name text;
+BEGIN
+ FOREACH table_name IN ARRAY ARRAY['ew_catalog_deliveries','ew_catalog_series','ew_catalog_investigation_views',
+ 'ew_catalog_analysis_runs','ew_catalog_analysis_run_events','ew_catalog_analysis_run_reviews',
+ 'ew_catalog_analysis_refresh_requests'] LOOP
+  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
+  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
+  EXECUTE format('DROP POLICY IF EXISTS workflow_tenant ON %I', table_name);
+  EXECUTE format('CREATE POLICY workflow_tenant ON %I USING (tenant_id=current_setting(''vidra.tenant'',true)) WITH CHECK (tenant_id=current_setting(''vidra.tenant'',true))', table_name);
+ END LOOP;
+END $$;

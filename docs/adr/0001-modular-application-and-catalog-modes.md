@@ -40,8 +40,8 @@ the workspace reports its active storage mode. Machine events and reviews retain
 their separate existing contracts. Selecting remote catalog storage does **not**
 move legacy event, queue, ingestion, identity or recovery routes to PostGIS.
 
-Code: `earthwatch/api/app.py`, `earthwatch/api/routes/analyst_catalog.py`,
-`earthwatch/domain/investigations.py`, `earthwatch/storage/grid_codec.py`.
+Code: `vidra/api/app.py`, `vidra/api/routes/analyst_catalog.py`,
+`vidra/domain/investigations.py`, `vidra/storage/grid_codec.py`.
 Tests: `tests/test_modularity.py`, `tests/test_analyst_catalog.py`,
 `tests/test_catalog_production.py`.
 

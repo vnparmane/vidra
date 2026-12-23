@@ -8,13 +8,13 @@ from uuid import uuid4
 
 import pytest
 
-from earthwatch.domain.errors import BackendUnavailable, Conflict
-from earthwatch.repositories.analysis_runs import AnalysisRunRepository
-from earthwatch.production.analyst_catalog import PostgisAnalystRepository
-from earthwatch.services.catalog.catalog_contracts import EditInvestigationInput, RefreshAnalysisInput
-from earthwatch.services.analyst.processing import processor_manifest
-from earthwatch.storage.maintenance import MaintenanceService
-from earthwatch.composition import Store
+from vidra.domain.errors import BackendUnavailable, Conflict
+from vidra.repositories.analysis_runs import AnalysisRunRepository
+from vidra.production.analyst_catalog import PostgisAnalystRepository
+from vidra.services.catalog.catalog_contracts import EditInvestigationInput, RefreshAnalysisInput
+from vidra.services.analyst.processing import processor_manifest
+from vidra.storage.maintenance import MaintenanceService
+from vidra.composition import Store
 from tests.test_analysis_runs import saved_series
 from tests.test_catalog_production import ScriptedConnection
 from tests.test_evidence_refresh import arrive
@@ -41,7 +41,7 @@ def test_combined_action_pins_job_and_replays_after_completion_and_source_edit(w
     assert service.refresh_and_analyze(saved["investigation_id"], payload, "analyst") == receipt
     assert store.analysis_runs.once()["state"] == "complete"
     service.edit(saved["investigation_id"], EditInvestigationInput(expected_revision=2, title="New title"), "editor")
-    with patch("earthwatch.services.catalog.catalog.processor_manifest", side_effect=RuntimeError("New processor unavailable")):
+    with patch("vidra.services.catalog.catalog.processor_manifest", side_effect=RuntimeError("New processor unavailable")):
         assert service.refresh_and_analyze(saved["investigation_id"], payload, "analyst") == receipt
     reopened = Store(workspace)
     assert reopened.analyst_catalog.refresh_receipt(saved["investigation_id"], payload.request_id) == receipt
@@ -139,7 +139,7 @@ def test_idempotency_treats_selected_ids_as_an_unordered_set(workspace):
 def test_stale_preview_and_unavailable_processor_do_not_change_evidence(workspace):
     store = Store(workspace)
     saved, payload = prepare(store)
-    with patch("earthwatch.services.catalog.catalog.processor_manifest", side_effect=RuntimeError("No processor")):
+    with patch("vidra.services.catalog.catalog.processor_manifest", side_effect=RuntimeError("No processor")):
         with pytest.raises(RuntimeError):
             store.analyst_catalog.refresh_and_analyze(saved["investigation_id"], payload, "analyst")
     arrive(store, saved, 3)

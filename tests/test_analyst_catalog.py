@@ -8,16 +8,16 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from earthwatch.api.app import create_app
-from earthwatch.config import Principal, Settings
-from earthwatch.demo import scene_payload
-from earthwatch.domain.errors import Conflict
-from earthwatch.domain.models import SceneInput, SiteInput
-from earthwatch.production.tenancy import TenantManager
-from earthwatch.repositories.analyst_catalog import AnalystCatalogRepository
-from earthwatch.services.catalog.catalog_contracts import EditInvestigationInput, SaveInvestigationInput
-from earthwatch.storage.maintenance import MaintenanceService
-from earthwatch.composition import Store
+from vidra.api.app import create_app
+from vidra.config import Principal, Settings
+from vidra.demo import scene_payload
+from vidra.domain.errors import Conflict
+from vidra.domain.models import SceneInput, SiteInput
+from vidra.production.tenancy import TenantManager
+from vidra.repositories.analyst_catalog import AnalystCatalogRepository
+from vidra.services.catalog.catalog_contracts import EditInvestigationInput, SaveInvestigationInput
+from vidra.storage.maintenance import MaintenanceService
+from vidra.composition import Store
 
 
 BASE = "/api/analyst"

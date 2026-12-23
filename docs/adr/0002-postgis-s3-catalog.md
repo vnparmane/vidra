@@ -55,8 +55,8 @@ local product, including existing saved investigations, remains intact. This is
 Local backup/health commands do not cover remote state. Remote RLS, performance,
 S3 permissions, restore and operator grants need separate acceptance.
 
-Code: `earthwatch/production/catalog_schema.sql.txt`, `analyst_catalog.py`,
-`catalog_runtime.py`; API composition: `earthwatch/api/app.py`.
+Code: `vidra/production/catalog_schema.sql.txt`, `analyst_catalog.py`,
+`catalog_runtime.py`; API composition: `vidra/api/app.py`.
 Evidence: scripted SQL/S3 protocol checks in `tests/test_catalog_production.py`;
 real-service gate in `tests/test_catalog_production_external.py`. Scripted checks
 do not execute PostgreSQL SQL or prove RLS/concurrency behavior.

@@ -82,8 +82,8 @@ revision. After an ambiguous network response, reload the investigation/history
 before retrying. Existing exports retain their archived membership; the additive
 `evidence_update` contract is null for older snapshots and ordinary metadata edits.
 
-Code: `earthwatch/domain/evidence_refresh.py`, local/PostGIS analyst repositories,
-catalog contracts/service/API and `earthwatch/web/catalog/app.js.txt`.
+Code: `vidra/domain/evidence_refresh.py`, local/PostGIS analyst repositories,
+catalog contracts/service/API and `vidra/web/catalog/app.js.txt`.
 `tests/test_evidence_refresh.py` covers real local mutation/restart, prior-run and
 review preservation, backfill baseline effects, concurrent acceptance, bounds,
 exclusions and rollback. Scripted PostgreSQL tests check transactional statement

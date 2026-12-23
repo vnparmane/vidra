@@ -10,12 +10,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from earthwatch.analysis import indices, summarize
-from earthwatch.demo import scene_payload
-from earthwatch.main import create_app
-from earthwatch.models import SceneInput
-from earthwatch.common import MAX_UPLOAD_BYTES
-from earthwatch.composition import Store
+from vidra.analysis import indices, summarize
+from vidra.demo import scene_payload
+from vidra.main import create_app
+from vidra.models import SceneInput
+from vidra.common import MAX_UPLOAD_BYTES
+from vidra.composition import Store
 
 
 def ingest(client, site, sequence, **changes):
@@ -384,7 +384,7 @@ def test_discovery_is_metadata_only_and_cloud_filtered(client):
         {'id': 'cloudy', 'properties': {'eo:cloud_cover': 90}},
         {'id': 'unknown', 'properties': {}}
     ]}
-    from earthwatch.providers.earth_search import EarthSearchProvider
+    from vidra.providers.earth_search import EarthSearchProvider
     client.app.state.provider = EarthSearchProvider(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=catalog)))
     result = client.post('/api/discover', json=payload)
     assert result.status_code == 200
@@ -416,8 +416,8 @@ def test_frontend_dom_contract():
                 if asset.startswith(('http:', 'https:')):
                     self.external_assets.append(asset)
 
-    html = Path('earthwatch/web/assets/index.html.txt').read_text()
-    script = '\n'.join(path.read_text() for path in Path('earthwatch/web/assets').glob('*.js.txt'))
+    html = Path('vidra/web/assets/index.html.txt').read_text()
+    script = '\n'.join(path.read_text() for path in Path('vidra/web/assets').glob('*.js.txt'))
     parser = PageParser()
     parser.feed(html)
     assert len(parser.identifiers) == len(set(parser.identifiers))

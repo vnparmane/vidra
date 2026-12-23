@@ -4,9 +4,9 @@ import httpx
 import numpy as np
 import pytest
 
-from earthwatch.production.learning import ModelRegistry, predict, reliability, train_model
-from earthwatch.production.retrieval import EmbeddingSpace, JsonService, QdrantIndex, QueryPlanner, RemoteEmbedder, retrieval_metrics
-from earthwatch.production.verification import associate, change_objects, detection_delay, reviewer_agreement, seasonal_anomaly
+from vidra.production.learning import ModelRegistry, predict, reliability, train_model
+from vidra.production.retrieval import EmbeddingSpace, JsonService, QdrantIndex, QueryPlanner, RemoteEmbedder, retrieval_metrics
+from vidra.production.verification import associate, change_objects, detection_delay, reviewer_agreement, seasonal_anomaly
 
 
 def training_input():
@@ -161,7 +161,7 @@ def test_unconfigured_semantic_api_fails_without_fake_results(client):
 
 
 def test_semantic_pipeline_returns_only_spatial_catalog_evidence():
-    from earthwatch.production.retrieval import SemanticSearch
+    from vidra.production.retrieval import SemanticSearch
     space = EmbeddingSpace("model", "revision", 3, "preprocess")
 
     class Catalog:

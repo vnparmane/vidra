@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from earthwatch.domain.errors import Conflict
-from earthwatch.production.analyst_catalog import PostgisAnalystRepository
-from earthwatch.production.outbox import CONSUMER, CatalogOutbox
+from vidra.domain.errors import Conflict
+from vidra.production.analyst_catalog import PostgisAnalystRepository
+from vidra.production.outbox import CONSUMER, CatalogOutbox
 from tests.test_catalog_production import ScriptedConnection, source
 
 

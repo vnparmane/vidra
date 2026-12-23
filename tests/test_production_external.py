@@ -6,9 +6,9 @@ from uuid import uuid4
 import numpy as np
 import pytest
 
-from earthwatch.production.contracts import SceneRecord
-from earthwatch.production.gis import CogPreprocessor, RasterBand
-from earthwatch.production.postgis import PostgisCatalog, PostgresTaskQueue
+from vidra.production.contracts import SceneRecord
+from vidra.production.gis import CogPreprocessor, RasterBand
+from vidra.production.postgis import PostgisCatalog, PostgresTaskQueue
 
 
 def test_real_rasterio_georeferencing_and_preprocessing(workspace):
@@ -33,7 +33,7 @@ def test_real_rasterio_georeferencing_and_preprocessing(workspace):
 
 
 def test_real_postgis_restricted_role_rls_replay_and_queue():
-    dsn = os.environ.get("EARTHWATCH_TEST_POSTGRES_DSN")
+    dsn = os.environ.get("VIDRA_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("Requires a migrated PostGIS service and restricted application-role DSN")
     pytest.importorskip("psycopg")

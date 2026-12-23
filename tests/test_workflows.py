@@ -7,13 +7,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from earthwatch.config import Settings
-from earthwatch.demo import scene_payload
-from earthwatch.domain.models import SceneInput
-from earthwatch.main import create_app
-from earthwatch.domain.errors import Conflict
-from earthwatch.providers.earth_search import EarthSearchProvider
-from earthwatch.composition import Store
+from vidra.config import Settings
+from vidra.demo import scene_payload
+from vidra.domain.models import SceneInput
+from vidra.main import create_app
+from vidra.domain.errors import Conflict
+from vidra.providers.earth_search import EarthSearchProvider
+from vidra.composition import Store
 
 
 def add_series(client, site):
@@ -227,10 +227,10 @@ def test_provider_size_and_redirect_limits(client):
 
 
 def test_public_host_and_origin_configuration(workspace, monkeypatch):
-    monkeypatch.setenv('EARTHWATCH_API_KEYS', json.dumps([{'name': 'Admin', 'role': 'admin', 'token': 'a' * 40}]))
-    monkeypatch.setenv('EARTHWATCH_ENABLE_DEMO', '1')
-    monkeypatch.setenv('EARTHWATCH_ALLOWED_HOSTS', 'app.example.com')
-    monkeypatch.setenv('EARTHWATCH_ALLOWED_ORIGINS', 'https://app.example.com')
+    monkeypatch.setenv('VIDRA_API_KEYS', json.dumps([{'name': 'Admin', 'role': 'admin', 'token': 'a' * 40}]))
+    monkeypatch.setenv('VIDRA_ENABLE_DEMO', '1')
+    monkeypatch.setenv('VIDRA_ALLOWED_HOSTS', 'app.example.com')
+    monkeypatch.setenv('VIDRA_ALLOWED_ORIGINS', 'https://app.example.com')
     with TestClient(create_app(workspace, watch=False), base_url='https://app.example.com') as client:
         assert client.get('/api/health', headers={'Authorization': 'Bearer ' + 'a' * 40}).status_code == 200
         assert client.post('/api/demo', headers={'Authorization': 'Bearer ' + 'a' * 40, 'Origin': 'https://app.example.com'}).status_code == 200
@@ -239,14 +239,14 @@ def test_public_host_and_origin_configuration(workspace, monkeypatch):
 
 
 def test_processor_manifest_works_outside_repo_root(tmp_path, monkeypatch):
-    from earthwatch.services.analyst.processing import processor_manifest
+    from vidra.services.analyst.processing import processor_manifest
     monkeypatch.chdir(tmp_path)
     manifest = processor_manifest()
     assert len(manifest['code_digest']) == 64
 
 
 def test_absolute_data_dir_supported_for_operator_root(tmp_path):
-    from earthwatch.common import relative_path
+    from vidra.common import relative_path
     absolute_root = str(tmp_path / 'mounted-data')
     settings = Settings(data_dir=absolute_root, watch=False, allow_insecure_local_dev=True)
     with TestClient(create_app(settings=settings)) as client:
@@ -287,7 +287,7 @@ def test_worker_processes_queued_analysis_runs(workspace):
 
 
 def test_sentinel2_discovery_uses_earth_search_v1_assets():
-    from earthwatch.production.ingest import discover_scenes
+    from vidra.production.ingest import discover_scenes
     stac_response = {
         'type': 'FeatureCollection',
         'features': [
@@ -363,7 +363,7 @@ def test_queue_claim_and_finish_acquire_database_lock(client, site):
 
 
 def test_temporal_selection_sorts_by_parsed_datetime():
-    from earthwatch.services.timeline import temporal_selection
+    from vidra.services.timeline import temporal_selection
 
     scenes = [
         {'scene_id': 'later-utc', 'acquired_at': '2025-01-10T10:00:00+00:00'},
@@ -374,7 +374,7 @@ def test_temporal_selection_sorts_by_parsed_datetime():
 
 
 def test_resource_budget_accepts_absolute_path(tmp_path):
-    from earthwatch.production.operations import ResourceBudget
+    from vidra.production.operations import ResourceBudget
 
     budget = ResourceBudget(tmp_path / 'control', daily_units=100, clock=lambda: 120.0)
     assert budget.reserve('local', 'op1', 25)['remaining'] == 75
@@ -385,6 +385,6 @@ def test_research_compare_parses_timestamps(client, site):
     with patch.object(store.catalog, 'scene', side_effect=[
         {'scene_id': 'b', 'site_id': site['site_id'], 'acquired_at': '2025-01-10T10:00:00+00:00', 'synthetic': True},
         {'scene_id': 'a', 'site_id': site['site_id'], 'acquired_at': '2025-01-10T10:00:01+02:00', 'synthetic': True},
-    ]), patch('earthwatch.api.routes.research.ModelRegistry.load', return_value={'synthetic': True}):
+    ]), patch('vidra.api.routes.research.ModelRegistry.load', return_value={'synthetic': True}):
         response = client.post('/api/research/models/m1/compare', json={'before_scene': 'b', 'after_scene': 'a'})
     assert response.status_code == 422

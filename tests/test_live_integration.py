@@ -10,8 +10,8 @@ from pathlib import Path
 
 import httpx
 
-from earthwatch.demo import scene_payload
-from earthwatch.web.assets import ANALYST_ASSETS, ASSETS
+from vidra.demo import scene_payload
+from vidra.web.assets import ANALYST_ASSETS, ASSETS
 
 
 def wait_until(callback, timeout=15):
@@ -31,14 +31,14 @@ def test_authenticated_server_worker_and_cli_recovery(workspace):
     root = Path(workspace)
     data = root / 'live'
     token = secrets.token_urlsafe(32)
-    environment = {**os.environ, 'EARTHWATCH_POLL_SECONDS': '0.05',
-                   'EARTHWATCH_API_KEYS': json.dumps([{'name': 'Integration admin', 'role': 'admin', 'token': token}])}
+    environment = {**os.environ, 'VIDRA_POLL_SECONDS': '0.05',
+                   'VIDRA_API_KEYS': json.dumps([{'name': 'Integration admin', 'role': 'admin', 'token': token}])}
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
     log_path = root / 'server.log'
     with log_path.open('w', encoding='utf-8') as log:
-        process = subprocess.Popen([sys.executable, '-m', 'earthwatch', '--data', str(data), '--demo', '--port', str(port)],
+        process = subprocess.Popen([sys.executable, '-m', 'vidra', '--data', str(data), '--demo', '--port', str(port)],
                                    env=environment, stdout=log, stderr=subprocess.STDOUT)
         try:
             with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=2, trust_env=False) as client:
@@ -133,7 +133,7 @@ def test_authenticated_server_worker_and_cli_recovery(workspace):
         assert "Application shutdown complete." in log_path.read_text(encoding='utf-8')
 
     def cli(*arguments):
-        return subprocess.run([sys.executable, '-m', 'earthwatch', *arguments], env=environment,
+        return subprocess.run([sys.executable, '-m', 'vidra', *arguments], env=environment,
                               capture_output=True, text=True, encoding='utf-8', timeout=30)
 
     backup = root / 'backup'

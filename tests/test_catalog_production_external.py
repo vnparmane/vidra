@@ -4,26 +4,26 @@ from uuid import uuid4
 
 import pytest
 
-from earthwatch.demo import scene_payload
-from earthwatch.domain.errors import Conflict
-from earthwatch.domain.models import SceneInput, SiteInput
-from earthwatch.production.analyst_catalog import PostgisAnalystRepository
-from earthwatch.production.catalog_runtime import PostgisCatalogWorkspaces, publish_prepared_scene
-from earthwatch.production.object_store import S3ObjectStore
-from earthwatch.production.postgis import PostgisCatalog
-from earthwatch.production.outbox import CatalogOutbox
-from earthwatch.services.catalog.analysis_runs import AnalysisRequest, AnalysisReview
-from earthwatch.services.catalog.catalog_contracts import CatalogSearchInput, EditInvestigationInput, RefreshAnalysisInput, RefreshEvidenceInput, SaveInvestigationInput
-from earthwatch.composition import Store
+from vidra.demo import scene_payload
+from vidra.domain.errors import Conflict
+from vidra.domain.models import SceneInput, SiteInput
+from vidra.production.analyst_catalog import PostgisAnalystRepository
+from vidra.production.catalog_runtime import PostgisCatalogWorkspaces, publish_prepared_scene
+from vidra.production.object_store import S3ObjectStore
+from vidra.production.postgis import PostgisCatalog
+from vidra.production.outbox import CatalogOutbox
+from vidra.services.catalog.analysis_runs import AnalysisRequest, AnalysisReview
+from vidra.services.catalog.catalog_contracts import CatalogSearchInput, EditInvestigationInput, RefreshAnalysisInput, RefreshEvidenceInput, SaveInvestigationInput
+from vidra.composition import Store
 
 
 def test_real_postgis_s3_catalog_lifecycle(workspace):
     pytest.importorskip("psycopg", reason="Live catalog acceptance requires psycopg, migrated PostGIS and S3")
     boto3 = pytest.importorskip("boto3", reason="Live catalog acceptance requires boto3")
-    dsn = os.environ.get("EARTHWATCH_TEST_POSTGRES_DSN")
-    bucket = os.environ.get("EARTHWATCH_TEST_S3_BUCKET")
+    dsn = os.environ.get("VIDRA_TEST_POSTGRES_DSN")
+    bucket = os.environ.get("VIDRA_TEST_S3_BUCKET")
     if not dsn or not bucket:
-        pytest.skip("Set disposable EARTHWATCH_TEST_POSTGRES_DSN and EARTHWATCH_TEST_S3_BUCKET to run live acceptance")
+        pytest.skip("Set disposable VIDRA_TEST_POSTGRES_DSN and VIDRA_TEST_S3_BUCKET to run live acceptance")
     tenant, other = "catalog-" + uuid4().hex, "catalog-" + uuid4().hex
     catalog = PostgisCatalog(dsn)
     with catalog.transaction(tenant) as connection:

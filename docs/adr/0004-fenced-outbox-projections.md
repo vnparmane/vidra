@@ -50,8 +50,8 @@ new version to independently replay retained records.
 
 ## Consequences and evidence
 
-Code: `earthwatch/production/outbox.py`, `workflow_schema.sql.txt`,
-`earthwatch/domain/series.py`, catalog processing/series API routes and production
+Code: `vidra/production/outbox.py`, `workflow_schema.sql.txt`,
+`vidra/domain/series.py`, catalog processing/series API routes and production
 CLI `outbox-once`, `outbox-status`, `outbox-retry`.
 
 `tests/test_catalog_outbox.py` checks parameterized SQL contracts, current-state
