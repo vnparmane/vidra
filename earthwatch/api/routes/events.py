@@ -19,7 +19,9 @@ router = APIRouter(prefix="/api/events", tags=["Event investigation"])
 def events(q: str = Query(default="", max_length=300), site_id: str | None = None,
            event_type: Literal["built_up_signal", "vegetation_loss"] | None = None,
            status: Literal["confirmed", "review", "contradicted", "reviewed", "rejected", "withdrawn"] | None = None,
-           since: datetime | None = None, bbox: str | None = None, store=Depends(get_store)):
+           since: datetime | None = None, bbox: str | None = None,
+           offset: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=1000),
+           store=Depends(get_store)):
     try:
         filters = parse_query(q)
         for key, value in [("event_type", event_type), ("status", status)]:
@@ -39,7 +41,7 @@ def events(q: str = Query(default="", max_length=300), site_id: str | None = Non
     if site_id:
         store.site(site_id)
         filters["site_id"] = site_id
-    return {"events": store.events(**filters), "interpreted_filters": filters,
+    return {"events": store.events(**filters, offset=offset, limit=limit), "interpreted_filters": filters,
             "search_mode": "deterministic supported grammar; no LLM or vector search"}
 
 
@@ -81,4 +83,6 @@ def graph(event_id: str, store=Depends(get_store)):
 def review(event_id: str, payload: ReviewInput, request: Request, store=Depends(get_store)):
     if request.state.actor:
         payload = payload.model_copy(update={"reviewer": request.state.actor})
+    elif not request.app.state.settings.allow_insecure_local_dev:
+        raise HTTPException(401, "Authenticated reviewer identity is required")
     return store.review(event_id, payload)

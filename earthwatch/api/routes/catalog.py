@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from ...domain.models import SceneInput, SiteInput
 from ...services.timeline import temporal_selection
@@ -14,8 +14,8 @@ router = APIRouter(prefix="/api", tags=["Catalog and ingestion"])
 
 @router.get("/sites")
 @requires(Role.VIEWER)
-def sites(store=Depends(get_store)):
-    return store.sites()
+def sites(offset: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=1000), store=Depends(get_store)):
+    return store.sites(offset=offset, limit=limit)
 
 
 @router.post("/sites", status_code=201)
@@ -26,20 +26,20 @@ def create_site(payload: SiteInput, store=Depends(get_store)):
 
 @router.get("/sites/{site_id}/scenes")
 @requires(Role.VIEWER)
-def scenes(site_id: str, store=Depends(get_store)):
-    return store.scenes(site_id)
+def scenes(site_id: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=1000), store=Depends(get_store)):
+    return store.scenes(site_id, offset=offset, limit=limit)
 
 
 @router.get("/sites/{site_id}/observations")
 @requires(Role.VIEWER)
-def observations(site_id: str, store=Depends(get_store)):
-    return store.catalog.observations(site_id)
+def observations(site_id: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=1000), store=Depends(get_store)):
+    return store.catalog.observations(site_id, offset=offset, limit=limit)
 
 
 @router.get("/sites/{site_id}/candidates")
 @requires(Role.VIEWER)
-def candidates(site_id: str, store=Depends(get_store)):
-    return store.event_repository.candidates(site_id)
+def candidates(site_id: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=1000), store=Depends(get_store)):
+    return store.event_repository.candidates(site_id, offset=offset, limit=limit)
 
 
 @router.get("/sites/{site_id}/timeline")
@@ -71,7 +71,11 @@ def ingest(payload: SceneInput, response: Response, store=Depends(get_store)):
 @router.post("/scenes/queue", status_code=202)
 @requires(Role.ADMIN)
 def enqueue(payload: SceneInput, store=Depends(get_store)):
-    return store.queue.enqueue(payload)
+    try:
+        return store.queue.enqueue(payload)
+    except ValueError as error:
+        message = str(error)
+        raise HTTPException(413 if "4 MiB" in message else 422, message) from error
 
 
 @router.get("/scenes/{scene_id}")

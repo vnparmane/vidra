@@ -57,11 +57,11 @@ class ApplicationServices:
     def site(self, site_id):
         return self.catalog.site(site_id)
 
-    def sites(self):
-        return self.catalog.sites()
+    def sites(self, offset=0, limit=200):
+        return self.catalog.sites(offset=offset, limit=limit)
 
-    def scenes(self, site_id):
-        return self.catalog.list_scenes(site_id)
+    def scenes(self, site_id, offset=0, limit=200):
+        return self.catalog.list_scenes(site_id, offset=offset, limit=limit)
 
     def ingest(self, payload):
         return self.ingestion.ingest(payload)

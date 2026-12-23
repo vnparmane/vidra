@@ -23,6 +23,12 @@ def install_errors(application):
     async def conflict(request, exception):
         return JSONResponse({"detail": str(exception)}, status_code=409)
 
+    @application.exception_handler(ValueError)
+    async def value_error(request, exception):
+        message = str(exception)
+        status = 413 if "4 MiB" in message else 422
+        return JSONResponse({"detail": message}, status_code=status)
+
     @application.exception_handler(NotFound)
     async def missing(request, exception):
         return JSONResponse({"detail": str(exception.args[0])}, status_code=404)

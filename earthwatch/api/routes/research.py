@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from uuid import uuid4
 
@@ -19,7 +20,15 @@ from ..policy import requires, Role
 
 
 router = APIRouter(prefix="/api/research", tags=["Experimental analysis"])
-training_slot = threading.BoundedSemaphore(1)
+_training_slots_lock = threading.Lock()
+_training_slots: dict[str, threading.BoundedSemaphore] = {}
+
+
+def _training_slot(tenant: str) -> threading.BoundedSemaphore:
+    with _training_slots_lock:
+        if tenant not in _training_slots:
+            _training_slots[tenant] = threading.BoundedSemaphore(1)
+        return _training_slots[tenant]
 
 
 class PairInput(StrictModel):
@@ -46,19 +55,29 @@ class ApprovedPlan(StrictModel):
 
 @router.post("/models/train")
 @requires(Role.ADMIN)
-def train(payload: TrainingInput, store=Depends(get_store)):
-    if not training_slot.acquire(blocking=False):
+def train(payload: TrainingInput, request: Request, store=Depends(get_store)):
+    tenant = getattr(request.state, "tenant", None) or "local"
+    slot = _training_slot(tenant)
+    if not slot.acquire(blocking=False):
         raise HTTPException(429, "Training capacity occupied; retry later")
+    operation_id = uuid4().hex
+    budget = None
+    reserved = False
     try:
         from ...production.operations import ResourceBudget
-        ResourceBudget(store.root / "control", daily_units=20_000_000).reserve("analysis", uuid4().hex, (len(payload.train) + len(payload.calibration)) * payload.iterations)
+        budget = ResourceBudget(store.root / "control", daily_units=20_000_000)
+        budget.reserve(tenant, operation_id, (len(payload.train) + len(payload.calibration)) * payload.iterations)
+        reserved = True
         model = train_model(payload)
         ModelRegistry(store.root).save(model)
         return model
     except ValueError as error:
+        if reserved and budget is not None:
+            with sqlite3.connect(budget.path, timeout=30) as connection:
+                connection.execute("DELETE FROM reservations WHERE tenant=? AND operation_id=?", (tenant, operation_id))
         raise HTTPException(422, str(error)) from error
     finally:
-        training_slot.release()
+        slot.release()
 
 
 @router.get("/models/{model_id}")
@@ -78,7 +97,7 @@ def compare(model_id: str, payload: PairInput, store=Depends(get_store)):
     artifact = model(model_id, store)
     before = store.catalog.scene(payload.before_scene)
     after = store.catalog.scene(payload.after_scene)
-    if before["site_id"] != after["site_id"] or before["acquired_at"] >= after["acquired_at"]:
+    if before["site_id"] != after["site_id"] or datetime.fromisoformat(before["acquired_at"]) >= datetime.fromisoformat(after["acquired_at"]):
         raise HTTPException(422, "Choose chronological observations on the same analysis grid")
     if not artifact["synthetic"] and (before["synthetic"] or after["synthetic"]):
         raise HTTPException(422, "Do not evaluate a real-label artifact on synthetic observations")
@@ -120,9 +139,10 @@ def plan(payload: QuestionInput, request: Request):
 
 @router.post("/query-plan/execute")
 @requires(Role.ANALYST)
-def execute(payload: ApprovedPlan, store=Depends(get_store)):
+def execute(payload: ApprovedPlan, request: Request, store=Depends(get_store)):
+    planner = getattr(request.app.state, "query_planner", None) or QueryPlanner()
     try:
-        return QueryPlanner().execute(store, payload.filters, approved=payload.approved)
+        return planner.execute(store, payload.filters, approved=payload.approved)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 

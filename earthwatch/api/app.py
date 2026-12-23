@@ -19,8 +19,13 @@ def create_app(data_dir=None, watch=True, *, settings=None, provider=None, stora
         raise ValueError("Remote catalog selection requires tenant authentication")
     check_assets()
     settings = settings or Settings.from_env(data_dir=data_dir, watch=watch)
+    if tenancy is None and not settings.principals and not settings.allow_insecure_local_dev:
+        raise ValueError(
+            "Authentication is required: configure EARTHWATCH_API_KEYS (or tenancy), "
+            "or set EARTHWATCH_ALLOW_INSECURE_DEV=1 on a loopback bind address for local development"
+        )
     store = Store(settings=settings, storage=storage, analyzer=analyzer, analyst_repository_factory=analyst_repository_factory)
-    worker = IngestionWorker(store.queue, settings)
+    worker = IngestionWorker(store.queue, settings, analysis_runs=store.analysis_runs)
 
     @asynccontextmanager
     async def lifespan(application):
@@ -35,7 +40,11 @@ def create_app(data_dir=None, watch=True, *, settings=None, provider=None, stora
                 await asyncio.to_thread(tenancy.close)
             await asyncio.to_thread(worker.stop)
 
+    docs_enabled = settings.expose_docs if settings.expose_docs is not None else (settings.allow_insecure_local_dev or settings.enable_demo_routes)
     application = FastAPI(title="Earthwatch", version="0.3.0", lifespan=lifespan,
+                          docs_url="/docs" if docs_enabled else None,
+                          redoc_url="/redoc" if docs_enabled else None,
+                          openapi_url="/openapi.json" if docs_enabled else None,
                           description="Modular research platform. Rule confirmation is not calibrated confidence.")
     application.state.analyst_workspaces = analyst_workspaces if analyst_workspaces is not None else AnalystWorkspaces()
     application.state.catalog_workspaces = catalog_workspaces
@@ -48,7 +57,10 @@ def create_app(data_dir=None, watch=True, *, settings=None, provider=None, stora
     application.state.provider = provider or EarthSearchProvider()
     install_security(application, settings)
     install_errors(application)
-    for router in (analyst.router, analyst_catalog.router, catalog.router, events.router, operations.router, providers.router, research.router, access.router, web_router):
+    routers = [analyst_catalog.router, catalog.router, events.router, operations.router, providers.router, research.router, access.router, web_router]
+    if settings.enable_demo_routes:
+        routers.insert(0, analyst.router)
+    for router in routers:
         application.include_router(router)
     if settings.principals or tenancy is not None:
         original_openapi = application.openapi

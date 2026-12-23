@@ -14,24 +14,24 @@ RANK = {role.name.lower(): int(role) for role in Role}
 
 
 def install_security(application, settings):
-    # 1. Add standard FastAPI CORS Middleware to allow Next.js (port 3000)
+    allowed_origins = list(settings.allowed_origins)
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Accept"],
     )
 
-    application.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"])
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 
     @application.middleware("http")
     async def local_safety(request: Request, call_next):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin")
 
-            # 2. Whitelist the Next.js frontend to bypass the strict local_safety block
-            is_allowed_frontend = origin in ["http://localhost:3000", "http://127.0.0.1:3000"]
+            # 2. Whitelist configured frontend origins
+            is_allowed_frontend = origin in allowed_origins
 
             if not is_allowed_frontend:
                 if request.headers.get("sec-fetch-site") == "cross-site" or (origin and urlparse(origin).netloc != request.headers.get("host")):
@@ -68,9 +68,15 @@ def install_security(application, settings):
                 return JSONResponse({"detail": "Your role cannot perform this operation"}, status_code=403)
             request.state.actor = principal.name
             request.state.role = principal.role
-        else:
+        elif protected and settings.allow_insecure_local_dev:
             request.state.actor = None
             request.state.role = "admin"
+        elif protected:
+            return JSONResponse({"detail": "Authentication is not configured"}, status_code=401,
+                                headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
+        else:
+            request.state.actor = None
+            request.state.role = None
 
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             chunks = bytearray()
@@ -82,6 +88,9 @@ def install_security(application, settings):
 
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
         # 3. Loosen Referrer-Policy slightly so the API accepts calls from your separate frontend
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

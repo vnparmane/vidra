@@ -24,6 +24,15 @@ def relative_path(value):
     return path
 
 
+def data_path(value):
+    path = Path(value)
+    if ".." in path.parts or str(path) in {"", "."}:
+        raise ValueError("Use a non-root path without parent traversal")
+    if any(parent.is_symlink() for parent in [path, *path.parents]):
+        raise ValueError("Symlinked data paths are not supported")
+    return path
+
+
 def file_digest(path):
     checksum = hashlib.sha256()
     with path.open("rb") as stream:

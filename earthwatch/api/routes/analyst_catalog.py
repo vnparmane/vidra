@@ -1,5 +1,7 @@
-﻿from fastapi import APIRouter, Depends, Query, Request, Response
+﻿from typing import Literal
 from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from ...services.catalog.catalog_contracts import (CatalogObservation, CatalogSearchInput, CatalogSearchResult,
                                                  EditInvestigationInput, InvestigationHistory, InvestigationList,
@@ -114,7 +116,10 @@ def export(investigation_id: str, revision: int | None = Query(default=None, ge=
 @router.post("/investigations/{investigation_id}/analysis-runs", status_code=202)
 @requires(Role.ANALYST)
 def request_analysis(investigation_id: str, payload: AnalysisRequest, request: Request, catalog=Depends(analysis_services)):
-    return catalog.analysis.request(investigation_id, payload, request.state.actor or "Local analyst")
+    try:
+        return catalog.analysis.request(investigation_id, payload, request.state.actor or "Local analyst")
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @router.get("/investigations/{investigation_id}/analysis-runs")
@@ -144,8 +149,11 @@ def analysis_export(run_id: str, review_revision: int | None = Query(default=Non
 
 @router.get("/analysis-runs/{run_id}/artifacts/{index}")
 @requires(Role.VIEWER)
-def analysis_artifact(run_id: str, index: int, kind: str = "built_up_signal", catalog=Depends(analysis_services)):
-    return Response(catalog.analysis.preview(run_id, index, kind), media_type="image/png")
+def analysis_artifact(run_id: str, index: int, kind: Literal["built_up_signal", "vegetation_loss", "valid_mask"] = "built_up_signal", catalog=Depends(analysis_services)):
+    try:
+        return Response(catalog.analysis.preview(run_id, index, kind), media_type="image/png")
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @router.post("/analysis-runs/{run_id}/reviews", status_code=201)

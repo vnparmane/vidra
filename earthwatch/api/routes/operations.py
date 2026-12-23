@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from ...demo import seed_demo
 from ...domain.policy import POLICY
@@ -13,13 +13,28 @@ router = APIRouter(prefix="/api", tags=["Operations"])
 @router.get("/capabilities")
 @requires(Role.VIEWER)
 def capabilities(request: Request):
-    return {"release": "0.3.0", "auth_required": bool(request.app.state.settings.principals) or request.app.state.tenancy is not None,
-            "implemented": ["prepared-grid-ingestion", "durable-queue", "temporal-verification", "event-history",
-                            "evidence-graph", "review", "in-app-alerts", "binary-label-evaluation", "backup-restore",
-                            "named-token-roles", "metadata-only-discovery", "temporal-queries", "integrity-reconciliation",
-                            "persistent-catalog-investigations"],
-            "not_implemented": ["raw-satellite-ingestion", "postgis", "trained-ml", "vector-search", "multi-sensor-harmonization", "multi-tenant-deployment"],
+    has_tenancy = request.app.state.tenancy is not None
+    has_postgis = request.app.state.catalog_workspaces is not None
+    implemented = ["prepared-grid-ingestion", "durable-queue", "temporal-verification", "event-history",
+                   "evidence-graph", "review", "in-app-alerts", "binary-label-evaluation", "backup-restore",
+                   "named-token-roles", "metadata-only-discovery", "temporal-queries", "integrity-reconciliation",
+                   "persistent-catalog-investigations"]
+    not_implemented = ["trained-ml", "vector-search", "multi-sensor-harmonization"]
+    if has_postgis:
+        implemented.append("postgis")
+    else:
+        not_implemented.append("postgis")
+    if has_tenancy:
+        implemented.append("multi-tenant-deployment")
+    else:
+        not_implemented.append("multi-tenant-deployment")
+    return {"release": "0.3.0", "auth_required": bool(request.app.state.settings.principals) or has_tenancy,
+            "implemented": implemented,
+            "not_implemented": not_implemented,
             "experimental_components": ["numpy-learned-pair-analysis", "holdout-calibration", "seasonal-reference", "approved-query-plans", "tenant-access-key-runtime", "persistent-catalog-investigations"],
+            "limits": {"max_grid_pixels": [128, 128], "max_scenes_per_site": 200, "max_sites": 100,
+                       "max_investigations": 1000, "max_tenants": 16, "max_upload_bytes": 4194304},
+            "demo_routes_enabled": request.app.state.settings.enable_demo_routes,
             "production_acceptance": False, "confidence_calibrated": False}
 
 
@@ -27,9 +42,11 @@ def capabilities(request: Request):
 @requires(Role.VIEWER)
 def health(request: Request, store=Depends(get_store)):
     worker = getattr(request.state, "worker", request.app.state.worker).status()
-    return {"status": "degraded" if worker["last_error"] else "ok", "mode": "local research release", "watcher_enabled": store.settings.watch,
+    queue_counts = store.queue_repository.counts()
+    degraded = bool(worker["last_error"] or worker.get("analysis_last_error") or queue_counts.get("failed", 0) > 0)
+    return {"status": "degraded" if degraded else "ok", "mode": "local research release", "watcher_enabled": store.settings.watch,
             "worker": worker, "counts": store.database.counts(),
-            "queue": store.queue_repository.counts(), "policy": POLICY,
+            "queue": queue_counts, "policy": POLICY,
             "actor": request.state.actor, "role": request.state.role}
 
 
@@ -70,7 +87,7 @@ def process(store=Depends(get_store)):
 
 
 @router.get("/integrity")
-@requires(Role.VIEWER)
+@requires(Role.ADMIN)
 def integrity(store=Depends(get_store)):
     return store.maintenance.reconcile()
 
@@ -83,7 +100,9 @@ def evaluation(payload: EvaluationInput):
 
 @router.post("/demo")
 @requires(Role.ADMIN)
-def demo(store=Depends(get_store)):
+def demo(request: Request, store=Depends(get_store)):
+    if not request.app.state.settings.enable_demo_routes:
+        raise HTTPException(404, "Demo routes are disabled")
     return seed_demo(store)
 
 @router.get("/metrics")
