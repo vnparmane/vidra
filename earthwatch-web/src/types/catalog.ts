@@ -11,14 +11,16 @@ export interface QueueHealthResponse {
   worker: {
     running: boolean;
     last_error: string | null;
+    analysis_last_error?: string | null;
   };
   counts: {
-    queued: number;
-    running: number;
-    completed: number;
-    failed: number;
+    sites?: number;
+    scenes?: number;
+    observations?: number;
+    candidates?: number;
     events?: number;
   };
+  queue?: Record<string, number>;
 }
 
 export interface ActivityLogItem {

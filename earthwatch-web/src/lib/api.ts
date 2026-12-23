@@ -1,9 +1,17 @@
-export async function fetchEarthWatch(endpoint: string, token: string | null, options: RequestInit = {}) {
-  const url = endpoint.startsWith('/api') ? endpoint : `/api${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+export function normalizeApiUrl(endpoint: string): string {
+  return endpoint.startsWith('/api')
+    ? endpoint
+    : `/api${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+}
+
+export async function fetchEarthWatch<T = unknown>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T | null> {
+  const url = normalizeApiUrl(endpoint);
 
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options.headers,
   };
 
@@ -11,15 +19,18 @@ export async function fetchEarthWatch(endpoint: string, token: string | null, op
 
   if (!response.ok) {
     let errorMessage = `HTTP Error ${response.status}`;
-    try {
-      const errorBody = await response.json();
-      errorMessage = errorBody.detail || errorMessage;
-    } catch {
-      errorMessage = await response.text() || errorMessage;
+    const rawText = await response.text();
+    if (rawText) {
+      try {
+        const errorBody = JSON.parse(rawText) as { detail?: string };
+        errorMessage = errorBody.detail || errorMessage;
+      } catch {
+        errorMessage = rawText;
+      }
     }
     throw new Error(errorMessage);
   }
 
   const text = await response.text();
-  return text ? JSON.parse(text) : null;
+  return text ? (JSON.parse(text) as T) : null;
 }

@@ -1,41 +1,76 @@
 'use client';
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 
 interface AuthContextType {
-  token: string | null;
-  setToken: (token: string) => void;
-  clearToken: () => void;
   isAuthenticated: boolean;
+  authLoading: boolean;
+  authVersion: number;
+  setToken: (token: string) => Promise<void>;
+  clearToken: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
-  token: null,
-  setToken: () => {},
-  clearToken: () => {},
   isAuthenticated: false,
+  authLoading: true,
+  authVersion: 0,
+  setToken: async () => {},
+  clearToken: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setTokenState] = useState<string | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authVersion, setAuthVersion] = useState(0);
 
   useEffect(() => {
-    const savedToken = sessionStorage.getItem('ew_bearer_token');
-    if (savedToken) setTokenState(savedToken);
+    const controller = new AbortController();
+    fetch('/api/auth/session', { signal: controller.signal, cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { authenticated: false }))
+      .then((data: { authenticated?: boolean }) => {
+        setIsAuthenticated(Boolean(data.authenticated));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setIsAuthenticated(false);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setAuthLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
   }, []);
 
-  const setToken = (newToken: string) => {
+  const setToken = useCallback(async (newToken: string) => {
     const trimmed = newToken.trim();
-    setTokenState(trimmed);
-    sessionStorage.setItem('ew_bearer_token', trimmed);
-  };
+    if (!trimmed) {
+      throw new Error('Token cannot be empty');
+    }
+    const res = await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: trimmed }),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error((errBody as { detail?: string }).detail || 'Failed to store session');
+    }
+    setIsAuthenticated(true);
+    setAuthVersion((v) => v + 1);
+  }, []);
 
-  const clearToken = () => {
-    setTokenState(null);
-    sessionStorage.removeItem('ew_bearer_token');
-  };
+  const clearToken = useCallback(async () => {
+    await fetch('/api/auth/session', { method: 'DELETE' });
+    setIsAuthenticated(false);
+    setAuthVersion((v) => v + 1);
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ token, setToken, clearToken, isAuthenticated: !!token }}>
+    <AuthContext.Provider value={{ isAuthenticated, authLoading, authVersion, setToken, clearToken }}>
       {children}
     </AuthContext.Provider>
   );

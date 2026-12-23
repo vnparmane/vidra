@@ -1,58 +1,124 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 import { fetchEarthWatch } from './api';
 
-export function useEarthWatchData<T = any>(endpoint: string | null) {
-  const { token } = useAuth();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+interface FetchState<T> {
+  key: string | null;
+  data: T | null;
+  error: string | null;
+}
+
+interface ImageState {
+  key: string | null;
+  imgSrc: string | null;
+  error: string | null;
+}
+
+export function useEarthWatchData<T = unknown>(endpoint: string | null) {
+  const { authVersion } = useAuth();
+  const [reloadKey, setReloadKey] = useState(0);
+  const requestKey = endpoint ? `${endpoint}::${authVersion}::${reloadKey}` : null;
+
+  const [state, setState] = useState<FetchState<T>>({
+    key: null,
+    data: null,
+    error: null,
+  });
+
+  const refetch = useCallback(() => {
+    setReloadKey((prev) => prev + 1);
+  }, []);
 
   useEffect(() => {
-    if (!endpoint) return;
-    let mounted = true;
-    setLoading(true);
-    
-    fetchEarthWatch(endpoint, token)
-      .then(res => { if (mounted) { setData(res); setError(null); } })
-      .catch(err => { if (mounted) setError(err.message); })
-      .finally(() => { if (mounted) setLoading(false); });
-      
-    return () => { mounted = false; };
-  }, [endpoint, token]);
+    if (!endpoint || !requestKey) {
+      return;
+    }
 
-  return { data, loading, error };
+    const controller = new AbortController();
+    fetchEarthWatch<T>(endpoint, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setState({ key: requestKey, data: res, error: null });
+        }
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setState({
+            key: requestKey,
+            data: null,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [endpoint, requestKey]);
+
+  const loading = Boolean(requestKey) && state.key !== requestKey;
+  const data = requestKey && state.key === requestKey ? state.data : null;
+  const error = requestKey && state.key === requestKey ? state.error : null;
+
+  return { data, loading, error, refetch };
 }
 
 export function useProtectedImage(endpoint: string | null) {
-  const { token } = useAuth();
-  const [imgSrc, setImgSrc] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { authVersion } = useAuth();
+  const requestKey = endpoint ? `${endpoint}::${authVersion}` : null;
+
+  const [state, setState] = useState<ImageState>({
+    key: null,
+    imgSrc: null,
+    error: null,
+  });
 
   useEffect(() => {
-    if (!endpoint) return;
-    let mounted = true;
-    setLoading(true);
+    if (!endpoint || !requestKey) {
+      return;
+    }
 
-    const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
 
-    fetch(endpoint, { headers })
-      .then(res => {
-        if (!res.ok) throw new Error('Image fetch failed');
+    fetch(endpoint, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`Image fetch failed (${res.status})`);
+        }
         return res.blob();
       })
-      .then(blob => {
-        if (mounted) setImgSrc(URL.createObjectURL(blob));
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (!controller.signal.aborted) {
+          setState({ key: requestKey, imgSrc: objectUrl, error: null });
+        } else {
+          URL.revokeObjectURL(objectUrl);
+          objectUrl = null;
+        }
       })
-      .catch(err => console.error("Protected image fetch error:", err))
-      .finally(() => { if (mounted) setLoading(false); });
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setState({
+            key: requestKey,
+            imgSrc: null,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
 
     return () => {
-      mounted = false;
-      if (imgSrc) URL.revokeObjectURL(imgSrc);
+      controller.abort();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-  }, [endpoint, token]);
+  }, [endpoint, requestKey]);
 
-  return { imgSrc, loading };
+  const loading = Boolean(requestKey) && state.key !== requestKey;
+  const imgSrc = requestKey && state.key === requestKey ? state.imgSrc : null;
+  const error = requestKey && state.key === requestKey ? state.error : null;
+
+  return { imgSrc, loading, error };
 }
