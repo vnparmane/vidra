@@ -1,439 +1,289 @@
-"""Sentinel-2 ingestion vertical slice.
+"""Sentinel-2 L2A COG ingestion into the Earthwatch catalog store.
 
-Flow: STAC discovery -> download -> validate -> COG -> MinIO -> PostGIS.
+Unified path:
+STAC search (Earth Search v1) -> windowed COG read + SCL QA -> CogPreprocessor -> store.ingest.
 """
 from __future__ import annotations
 
-import hashlib
+import json
 import logging
+import os
 import tempfile
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import boto3
-import rasterio
-from rasterio.crs import CRS
-from rasterio.warp import calculate_default_transform, reproject, Resampling
-from shapely.geometry import box, mapping
-from sqlalchemy import create_engine, text
+import httpx
+import numpy as np
 
-from earthwatch.providers.earth_search import EarthSearchProvider
+from ..domain.errors import ProviderUnavailable
+from ..domain.models import SiteInput
+from ..providers.earth_search import EarthSearchProvider
+from .gis import CogPreprocessor
+from .pipeline import ingest_cog
 
 logger = logging.getLogger(__name__)
 
-# ── Config ────────────────────────────────────────────────────────────────────
-
-MINIO_ENDPOINT = "http://localhost:9000"
-MINIO_ACCESS_KEY = "earthwatch"
-MINIO_SECRET_KEY = "earthwatch-dev"
-MINIO_BUCKET = "earthwatch"
-
-POSTGIS_URL = "postgresql+psycopg://earthwatch:earthwatch@localhost:5432/earthwatch"
-
-REQUIRED_BANDS = ["B02", "B03", "B04", "B08"]
-EXPECTED_CRS = "EPSG:32633"  # adjust to your AOI's UTM zone
+# Earth Search v1 Sentinel-2 L2A asset keys required by Earthwatch analysis (red, green, nir, swir + SCL QA).
+REQUIRED_ASSETS = {
+    "red": "red",
+    "green": "green",
+    "nir": "nir",
+    "swir": "swir16",
+    "scl": "scl",
+}
+SENTINEL2_REFLECTANCE_SCALE = 0.0001
+SENTINEL2_REFLECTANCE_OFFSET = 0.0
 MAX_CLOUD_COVER = 20.0
-MIN_RESOLUTION_M = 8.0   # Sentinel-2 10m bands
-MAX_RESOLUTION_M = 12.0
+MAX_COG_WINDOW_PIXELS = 4096 * 4096
+DEFAULT_COG_ALLOWED_HOSTS = (
+    "earth-search.aws.element84.com",
+    "sentinel-cogs.s3.us-west-2.amazonaws.com",
+    "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+)
 
 
-# ── Data classes ──────────────────────────────────────────────────────────────
+def _allowed_cog_hosts() -> set[str]:
+    extra = os.environ.get("EARTHWATCH_COG_ALLOWED_HOSTS", "")
+    configured = {host.strip().lower() for host in extra.split(",") if host.strip()}
+    return set(DEFAULT_COG_ALLOWED_HOSTS) | configured
 
-@dataclass
+
+def _validate_cog_href(href: str) -> str:
+    if not isinstance(href, str) or not href:
+        raise ValueError("COG asset href must be a non-empty HTTPS URL")
+    address = urlsplit(href)
+    if (
+        address.scheme != "https"
+        or not address.hostname
+        or address.username
+        or address.password
+        or address.fragment
+    ):
+        raise ValueError("COG asset href must be an HTTPS URL without credentials or fragments")
+    if address.hostname.lower() not in _allowed_cog_hosts():
+        raise ValueError(f"COG asset host {address.hostname!r} is not in the allowed host list")
+    return href
+
+
+@dataclass(frozen=True)
 class SceneCandidate:
     scene_id: str
     acquired_at: datetime
-    geometry: dict          # GeoJSON polygon
+    bbox: list[float]
     cloud_cover: float
-    assets: dict[str, str]  # band -> href
+    assets: dict[str, str]
 
-
-@dataclass
-class IngestedObservation:
-    observation_id: str
-    scene_id: str
-    acquired_at: datetime
-    asset_uris: dict[str, str] = field(default_factory=dict)
-    checksums: dict[str, str] = field(default_factory=dict)
-
-
-# ── STAC discovery ────────────────────────────────────────────────────────────
 
 def discover_scenes(
     bbox: list[float],
     start: str,
     end: str,
+    *,
     cloud_cover: float = MAX_CLOUD_COVER,
     max_scenes: int = 10,
+    transport=None,
 ) -> list[SceneCandidate]:
-    """Search Earth Search STAC for Sentinel-2 L2A scenes."""
-    provider = EarthSearchProvider()
-    results = provider.search(
-        bbox=bbox,
-        datetime=f"{start}/{end}",
-        collections=["sentinel-2-l2a"],
-        query={"eo:cloud_cover": {"lt": cloud_cover}},
-        max_items=max_scenes,
-    )
+    """Search Earth Search STAC v1 for Sentinel-2 L2A scenes with all required spectral + QA assets."""
+    SiteInput.validate_bbox(bbox)
+    try:
+        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        end_dt = datetime.fromisoformat(end.replace("Z", "+00:00"))
+    except (AttributeError, ValueError, TypeError) as error:
+        raise ValueError("start and end must be valid ISO-8601 timestamps") from error
+    if start_dt.tzinfo is None or end_dt.tzinfo is None or end_dt <= start_dt:
+        raise ValueError("start and end must be timezone-aware with end > start")
+    search_payload = {
+        "collections": ["sentinel-2-l2a"],
+        "bbox": bbox,
+        "datetime": f"{start}/{end}",
+        "limit": min(max(1, max_scenes * 2), 50),
+    }
+    try:
+        with httpx.Client(timeout=20, follow_redirects=False, transport=transport) as client:
+            with client.stream("POST", EarthSearchProvider.endpoint, json=search_payload) as response:
+                response.raise_for_status()
+                data = bytearray()
+                for chunk in response.iter_bytes():
+                    if len(data) + len(chunk) > EarthSearchProvider.metadata_limit:
+                        raise ValueError("Provider metadata exceeds response limit")
+                    data.extend(chunk)
+        catalog = json.loads(data)
+        if not isinstance(catalog, dict) or not isinstance(catalog.get("features"), list):
+            raise ValueError("Invalid STAC feature collection")
+    except (httpx.HTTPError, ValueError, TypeError) as error:
+        raise ProviderUnavailable("Satellite catalog unavailable") from error
 
-    candidates = []
-    for item in results:
-        assets = {
-            band: item["assets"][band]["href"]
-            for band in REQUIRED_BANDS
-            if band in item["assets"]
-        }
-        if len(assets) < len(REQUIRED_BANDS):
-            logger.warning("Skipping %s: missing bands", item["id"])
+    candidates: list[SceneCandidate] = []
+    for item in catalog["features"]:
+        properties = item.get("properties") or {}
+        scene_cloud = properties.get("eo:cloud_cover")
+        if scene_cloud is None or not 0 <= float(scene_cloud) <= cloud_cover:
             continue
+        item_assets = item.get("assets") or {}
+        resolved_assets = {
+            band: item_assets[asset_key]["href"]
+            for band, asset_key in REQUIRED_ASSETS.items()
+            if asset_key in item_assets and isinstance(item_assets[asset_key], dict) and "href" in item_assets[asset_key]
+        }
+        if len(resolved_assets) < len(REQUIRED_ASSETS):
+            logger.warning("Skipping %s: missing one or more required assets %s", item.get("id"), tuple(REQUIRED_ASSETS.values()))
+            continue
+        try:
+            scene_id = item["id"]
+            acquired_raw = properties["datetime"]
+            if not isinstance(scene_id, str) or not scene_id or not isinstance(acquired_raw, str):
+                raise ValueError("Malformed STAC item identity or datetime")
+            acquired_at = datetime.fromisoformat(acquired_raw.replace("Z", "+00:00"))
+        except (KeyError, ValueError, TypeError) as error:
+            raise ProviderUnavailable("Malformed STAC feature metadata") from error
+        candidates.append(
+            SceneCandidate(
+                scene_id=scene_id,
+                acquired_at=acquired_at,
+                bbox=item.get("bbox") or bbox,
+                cloud_cover=float(scene_cloud),
+                assets=resolved_assets,
+            )
+        )
+        if len(candidates) >= max_scenes:
+            break
 
-        candidates.append(SceneCandidate(
-            scene_id=item["id"],
-            acquired_at=datetime.fromisoformat(
-                item["properties"]["datetime"].replace("Z", "+00:00")
-            ),
-            geometry=item["geometry"],
-            cloud_cover=item["properties"].get("eo:cloud_cover", 0.0),
-            assets=assets,
-        ))
-
-    logger.info("Discovered %d candidate scenes", len(candidates))
+    logger.info("Discovered %d Sentinel-2 L2A candidate scenes", len(candidates))
     return candidates
 
 
-# ── Download ──────────────────────────────────────────────────────────────────
+def _reproject_cog_window(src, bbox: list[float], dest: Path, *, resampling_name: str = "bilinear") -> Path:
+    """Reproject the intersected AOI window from an open dataset into a 64x64 local GeoTIFF."""
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject, transform_bounds
 
-def download_asset(url: str, dest: Path) -> Path:
-    """Download a single band asset to a local temp file."""
-    import httpx
-    with httpx.stream("GET", url, follow_redirects=True, timeout=300.0) as r:
-        r.raise_for_status()
-        with open(dest, "wb") as f:
-            for chunk in r.iter_bytes(chunk_size=1024 * 1024):
-                f.write(chunk)
-    logger.info("Downloaded %s -> %s (%d bytes)", url, dest.name, dest.stat().st_size)
+    resampling = getattr(Resampling, resampling_name)
+    src_bounds = transform_bounds("EPSG:4326", src.crs, *bbox, densify_pts=21)
+    window = src.window(*src_bounds).round_offsets().round_lengths()
+    window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
+    if window.width <= 0 or window.height <= 0:
+        raise ValueError(f"Asset does not intersect AOI bbox {bbox}")
+    if window.width * window.height > MAX_COG_WINDOW_PIXELS:
+        raise ValueError(
+            f"COG window ({int(window.width)}x{int(window.height)}) exceeds pixel budget of {MAX_COG_WINDOW_PIXELS}"
+        )
+    data = src.read(1, window=window)
+    src_transform = src.window_transform(window)
+    dst_shape = (64, 64)
+    dst_transform = rasterio.transform.from_bounds(*bbox, dst_shape[1], dst_shape[0])
+    if resampling_name == "bilinear":
+        source = data.astype(np.float32)
+        if src.nodata is not None:
+            source = np.where(source == src.nodata, np.nan, source)
+        dst_array = np.full(dst_shape, np.nan, dtype=np.float32)
+        src_nodata = np.nan
+        dst_nodata = np.nan
+    else:
+        source = data
+        dst_array = np.zeros(dst_shape, dtype=data.dtype)
+        src_nodata = src.nodata
+        dst_nodata = src.nodata
+    reproject(
+        source=source,
+        destination=dst_array,
+        src_transform=src_transform,
+        src_crs=src.crs,
+        src_nodata=src_nodata,
+        dst_transform=dst_transform,
+        dst_crs="EPSG:4326",
+        dst_nodata=dst_nodata,
+        resampling=resampling,
+    )
+    profile = {
+        "driver": "GTiff",
+        "height": dst_shape[0],
+        "width": dst_shape[1],
+        "count": 1,
+        "dtype": dst_array.dtype,
+        "crs": "EPSG:4326",
+        "transform": dst_transform,
+        "nodata": dst_nodata,
+    }
+    with rasterio.open(dest, "w", **profile) as dst:
+        dst.write(dst_array, 1)
     return dest
 
 
-# ── Validate GeoTIFF ─────────────────────────────────────────────────────────
+def _windowed_cog_subset(href: str, bbox: list[float], dest: Path, *, resampling_name: str = "bilinear") -> Path:
+    """Read only the AOI window from a validated remote COG into a compact local GeoTIFF."""
+    import rasterio
 
-@dataclass
-class RasterValidation:
-    crs: str
-    bounds: tuple[float, float, float, float]
-    resolution: tuple[float, float]
-    width: int
-    height: int
-    dtype: str
-    nodata: float | None
+    _validate_cog_href(href)
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_CACHEMAX=64):
+        with rasterio.open(href) as src:
+            return _reproject_cog_window(src, bbox, dest, resampling_name=resampling_name)
 
 
-def validate_geotiff(path: Path) -> RasterValidation:
-    """Open and validate a GeoTIFF against ingestion rules."""
-    with rasterio.open(path) as src:
-        crs = src.crs
-        if crs is None:
-            raise ValueError(f"{path.name}: missing CRS")
-
-        res_x, res_y = src.res
-        if not (MIN_RESOLUTION_M <= abs(res_x) <= MAX_RESOLUTION_M):
-            raise ValueError(
-                f"{path.name}: resolution {res_x}m outside "
-                f"[{MIN_RESOLUTION_M}, {MAX_RESOLUTION_M}]"
-            )
-
-        if src.count < 1:
-            raise ValueError(f"{path.name}: no bands")
-
-        return RasterValidation(
-            crs=str(crs),
-            bounds=tuple(src.bounds),
-            resolution=(res_x, res_y),
-            width=src.width,
-            height=src.height,
-            dtype=src.dtypes[0],
-            nodata=src.nodata,
-        )
-
-
-# ── Convert to COG ───────────────────────────────────────────────────────────
-
-def convert_to_cog(src_path: Path, dst_path: Path, target_crs: str = EXPECTED_CRS) -> None:
-    """Reproject (if needed) and write a Cloud-Optimized GeoTIFF."""
-    with rasterio.open(src_path) as src:
-        dst_crs = CRS.from_string(target_crs)
-
-        if src.crs == dst_crs:
-            # Already in target CRS — just rewrite as COG
-            data = src.read()
-            profile = src.profile.copy()
-        else:
-            transform, width, height = calculate_default_transform(
-                src.crs, dst_crs, src.width, src.height, *src.bounds
-            )
-            data = src.read(
-                out_shape=(src.count, height, width),
-                resampling=Resampling.bilinear,
-            )
-            profile = src.profile.copy()
-            profile.update(
-                crs=dst_crs,
-                transform=transform,
-                width=width,
-                height=height,
-            )
-
-        profile.update(
-            driver="GTiff",
-            tiled=True,
-            blockxsize=512,
-            blockysize=512,
-            compress="deflate",
-            predictor=2,
-            BIGTIFF="IF_SAFER",
-        )
-
-        with rasterio.open(dst_path, "w", **profile) as dst:
-            dst.write(data)
-            dst.build_overviews(
-                [2, 4, 8, 16],
-                Resampling.average,
-            )
-            dst.update_tags(ns="rio_overview", resampling="average")
-
-    logger.info("COG written: %s", dst_path.name)
-
-
-# ── MinIO storage ────────────────────────────────────────────────────────────
-
-def get_s3_client() -> boto3.client:
-    return boto3.client(
-        "s3",
-        endpoint_url=MINIO_ENDPOINT,
-        aws_access_key_id=MINIO_ACCESS_KEY,
-        aws_secret_access_key=MINIO_SECRET_KEY,
-    )
-
-
-def upload_to_minio(local_path: Path, scene_id: str, band: str) -> tuple[str, str]:
-    """Upload COG to MinIO. Returns (s3_uri, sha256)."""
-    key = f"scenes/{scene_id}/{band}.tif"
-    sha = hashlib.sha256(local_path.read_bytes()).hexdigest()
-
-    s3 = get_s3_client()
-    s3.upload_file(
-        str(local_path),
-        MINIO_BUCKET,
-        key,
-        ExtraArgs={"ContentType": "image/tiff"},
-    )
-    uri = f"s3://{MINIO_BUCKET}/{key}"
-    logger.info("Uploaded %s -> %s (sha256=%s...)", local_path.name, uri, sha[:12])
-    return uri, sha
-
-
-# ── PostGIS registration ─────────────────────────────────────────────────────
-
-CREATE_OBSERVATIONS_TABLE = """
-CREATE TABLE IF NOT EXISTS observations (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    scene_id        TEXT UNIQUE NOT NULL,
-    acquisition_time TIMESTAMPTZ NOT NULL,
-    sensor          TEXT NOT NULL DEFAULT 'Sentinel-2',
-    platform        TEXT NOT NULL DEFAULT 'Sentinel-2',
-    geometry        GEOMETRY(POLYGON, 4326) NOT NULL,
-    crs             TEXT NOT NULL,
-    resolution_x    DOUBLE PRECISION NOT NULL,
-    resolution_y    DOUBLE PRECISION NOT NULL,
-    width           INTEGER NOT NULL,
-    height          INTEGER NOT NULL,
-    cloud_cover     DOUBLE PRECISION,
-    processing_version TEXT NOT NULL DEFAULT 'ingest-v1',
-    created_at      TIMESTAMPTZ DEFAULT NOW()
-);
-"""
-
-CREATE_ASSETS_TABLE = """
-CREATE TABLE IF NOT EXISTS observation_assets (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    observation_id  UUID REFERENCES observations(id) ON DELETE CASCADE,
-    band            TEXT NOT NULL,
-    s3_uri          TEXT NOT NULL,
-    sha256          TEXT NOT NULL,
-    width           INTEGER NOT NULL,
-    height          INTEGER NOT NULL,
-    dtype           TEXT NOT NULL,
-    nodata          DOUBLE PRECISION,
-    UNIQUE(observation_id, band)
-);
-"""
-
-CREATE_SPATIAL_INDEX = """
-CREATE INDEX IF NOT EXISTS idx_observations_geometry
-    ON observations USING GIST (geometry);
-"""
-
-
-def init_postgis_schema(engine) -> None:
-    with engine.begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgis;"))
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto;"))
-        conn.execute(text(CREATE_OBSERVATIONS_TABLE))
-        conn.execute(text(CREATE_ASSETS_TABLE))
-        conn.execute(text(CREATE_SPATIAL_INDEX))
-    logger.info("PostGIS schema initialized")
-
-
-def register_observation(
-    engine,
+def ingest_candidate(
+    store,
+    site_id: str,
     candidate: SceneCandidate,
-    validation: RasterValidation,
-    asset_uris: dict[str, str],
-    checksums: dict[str, str],
-    band_validations: dict[str, RasterValidation],
-) -> str:
-    """Insert observation + assets into PostGIS. Returns observation UUID."""
-    from shapely.geometry import shape
+    *,
+    preprocessor: CogPreprocessor | None = None,
+) -> dict:
+    """Window-read a STAC candidate's spectral + SCL bands, preprocess via CogPreprocessor, and ingest into store."""
+    site = store.site(site_id)
+    preprocessor = preprocessor or CogPreprocessor()
 
-    geom = shape(candidate.geometry)
-    if geom.geom_type != "Polygon":
-        geom = geom.envelope  # MultiPolygon -> envelope as Polygon
-
-    first_band = REQUIRED_BANDS[0]
-    v = band_validations[first_band]
-
-    with engine.begin() as conn:
-        result = conn.execute(
-            text("""
-                INSERT INTO observations
-                    (scene_id, acquisition_time, sensor, platform,
-                     geometry, crs, resolution_x, resolution_y,
-                     width, height, cloud_cover, processing_version)
-                VALUES
-                    (:scene_id, :acq, :sensor, :platform,
-                     ST_GeomFromGeoJSON(:geom), :crs, :rx, :ry,
-                     :w, :h, :cloud, 'ingest-v1')
-                ON CONFLICT (scene_id) DO NOTHING
-                RETURNING id
-            """),
-            {
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        band_configs = {}
+        for band in ("red", "green", "nir", "swir"):
+            band_path = _windowed_cog_subset(candidate.assets[band], site["bbox"], tmp / f"{band}.tif", resampling_name="bilinear")
+            band_configs[band] = {
+                "path": str(band_path),
+                "scale": SENTINEL2_REFLECTANCE_SCALE,
+                "offset": SENTINEL2_REFLECTANCE_OFFSET,
+            }
+        qa_path = _windowed_cog_subset(candidate.assets["scl"], site["bbox"], tmp / "scl.tif", resampling_name="nearest")
+        config = {
+            "metadata": {
+                "site_id": site_id,
                 "scene_id": candidate.scene_id,
-                "acq": candidate.acquired_at,
-                "sensor": "Sentinel-2",
-                "platform": "Sentinel-2",
-                "geom": mapping(geom),
-                "crs": v.crs,
-                "rx": v.resolution[0],
-                "ry": v.resolution[1],
-                "w": v.width,
-                "h": v.height,
-                "cloud": candidate.cloud_cover,
+                "sensor": "sentinel-2-l2a",
+                "acquired_at": candidate.acquired_at.isoformat(),
+                "source": f"earth-search/sentinel-2-l2a/{candidate.scene_id}",
+                "bbox": site["bbox"],
+                "synthetic": False,
             },
-        )
-        row = result.fetchone()
-        if row is None:
-            # Already exists — fetch existing ID
-            row = conn.execute(
-                text("SELECT id FROM observations WHERE scene_id = :sid"),
-                {"sid": candidate.scene_id},
-            ).fetchone()
+            "bands": band_configs,
+            "qa_path": str(qa_path),
+            "qa_scheme": "sentinel-2-scl",
+            "shape": [64, 64],
+        }
+        return ingest_cog(store, config, preprocessor=preprocessor)
 
-        obs_id = str(row[0])
-
-        for band in REQUIRED_BANDS:
-            bv = band_validations[band]
-            conn.execute(
-                text("""
-                    INSERT INTO observation_assets
-                        (observation_id, band, s3_uri, sha256,
-                         width, height, dtype, nodata)
-                    VALUES
-                        (:oid, :band, :uri, :sha, :w, :h, :dtype, :nodata)
-                    ON CONFLICT (observation_id, band) DO NOTHING
-                """),
-                {
-                    "oid": obs_id,
-                    "band": band,
-                    "uri": asset_uris[band],
-                    "sha": checksums[band],
-                    "w": bv.width,
-                    "h": bv.height,
-                    "dtype": bv.dtype,
-                    "nodata": bv.nodata,
-                },
-            )
-
-    logger.info("Registered observation %s (scene=%s)", obs_id, candidate.scene_id)
-    return obs_id
-
-
-# ── Orchestrator ─────────────────────────────────────────────────────────────
 
 def ingest_aoi(
-    bbox: list[float],
+    store,
+    site_id: str,
     start: str,
     end: str,
+    *,
     cloud_cover: float = MAX_CLOUD_COVER,
-    max_scenes: int = 10,
-) -> list[IngestedObservation]:
-    """Run the full ingestion pipeline for an AOI."""
-    engine = create_engine(POSTGIS_URL)
-    init_postgis_schema(engine)
-
-    candidates = discover_scenes(bbox, start, end, cloud_cover, max_scenes)
-    ingested = []
-
+    max_scenes: int = 5,
+    preprocessor: CogPreprocessor | None = None,
+    transport=None,
+) -> list[dict]:
+    """Discover Sentinel-2 L2A scenes for a registered site and ingest them via CogPreprocessor."""
+    site = store.site(site_id)
+    candidates = discover_scenes(
+        site["bbox"],
+        start,
+        end,
+        cloud_cover=cloud_cover,
+        max_scenes=max_scenes,
+        transport=transport,
+    )
+    results = []
     for candidate in candidates:
-        try:
-            obs_id = _ingest_single_scene(candidate, engine)
-            ingested.append(IngestedObservation(
-                observation_id=obs_id,
-                scene_id=candidate.scene_id,
-                acquired_at=candidate.acquired_at,
-            ))
-        except Exception:
-            logger.exception("Failed to ingest scene %s", candidate.scene_id)
-
-    logger.info("Ingested %d/%d scenes", len(ingested), len(candidates))
-    return ingested
-
-
-def _ingest_single_scene(candidate: SceneCandidate, engine) -> str:
-    """Download, validate, convert, store, and register one scene."""
-    asset_uris: dict[str, str] = {}
-    checksums: dict[str, str] = {}
-    band_validations: dict[str, RasterValidation] = {}
-
-    with tempfile.TemporaryDirectory(prefix=f"ew_{candidate.scene_id[:20]}_") as tmp:
-        tmpdir = Path(tmp)
-
-        for band in REQUIRED_BANDS:
-            raw_path = tmpdir / f"{band}_raw.tif"
-            cog_path = tmpdir / f"{band}.tif"
-
-            # 1. Download
-            download_asset(candidate.assets[band], raw_path)
-
-            # 2. Validate
-            val = validate_geotiff(raw_path)
-            band_validations[band] = val
-
-            # 3. Convert to COG
-            convert_to_cog(raw_path, cog_path, target_crs=val.crs)
-
-            # 4. Upload to MinIO
-            uri, sha = upload_to_minio(cog_path, candidate.scene_id, band)
-            asset_uris[band] = uri
-            checksums[band] = sha
-
-        # 5. Register in PostGIS
-        obs_id = register_observation(
-            engine, candidate,
-            validation=band_validations[REQUIRED_BANDS[0]],
-            asset_uris=asset_uris,
-            checksums=checksums,
-            band_validations=band_validations,
-        )
-
-    return obs_id
+        results.append(ingest_candidate(store, site_id, candidate, preprocessor=preprocessor))
+    return results

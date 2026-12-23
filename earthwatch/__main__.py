@@ -46,10 +46,19 @@ def main():
             else:
                 result = store.process_inbox()
         else:
+            if arguments.demo:
+                os.environ.setdefault("EARTHWATCH_ENABLE_DEMO", "1")
             application = create_app(arguments.data, watch=not arguments.no_watch)
             if arguments.demo:
                 print(seed_demo(application.state.store))
-            uvicorn.run(application, host='127.0.0.1', port=arguments.port, workers=1)
+            uvicorn.run(
+                application,
+                host=application.state.settings.bind_host,
+                port=arguments.port,
+                workers=1,
+                proxy_headers=True,
+                forwarded_allow_ips=os.environ.get("EARTHWATCH_FORWARDED_ALLOW_IPS", "127.0.0.1"),
+            )
             return
         print(json.dumps(result, indent=2))
         if arguments.integrity and not result["healthy"]:

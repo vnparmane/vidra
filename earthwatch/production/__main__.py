@@ -2,7 +2,7 @@ import argparse
 import json
 import os
 
-from ..common import MAX_UPLOAD_BYTES, relative_path
+from ..common import MAX_UPLOAD_BYTES, data_path, relative_path
 from .operations import preflight
 
 
@@ -54,7 +54,7 @@ def main():
             command.add_argument("--record-id", required=True)
     arguments = parser.parse_args()
     try:
-        root = relative_path(arguments.data)
+        root = data_path(arguments.data)
         if arguments.command == "preflight":
             result = preflight()
             print(json.dumps(result, indent=2))
@@ -144,8 +144,38 @@ def main():
                 from .postgis import PostgisCatalog
                 catalog_workspaces = PostgisCatalogWorkspaces(PostgisCatalog(os.environ.get("EARTHWATCH_POSTGRES_DSN")),
                                                              os.environ.get("EARTHWATCH_S3_BUCKET", ""))
-            application = create_app(data_dir=str(root / "system"), watch=False, tenancy=manager, catalog_workspaces=catalog_workspaces)
-            uvicorn.run(application, host="127.0.0.1", port=arguments.port)
+            semantic = None
+            qdrant_url = os.environ.get("EARTHWATCH_QDRANT_URL", "").strip()
+            embed_url = os.environ.get("EARTHWATCH_EMBEDDING_URL", "").strip()
+            if qdrant_url and embed_url and (catalog_workspaces is not None or os.environ.get("EARTHWATCH_POSTGRES_DSN")):
+                from .postgis import PostgisCatalog
+                from .retrieval import EmbeddingSpace, JsonService, QdrantIndex, RemoteEmbedder, SemanticSearch
+                space = EmbeddingSpace(
+                    os.environ.get("EARTHWATCH_EMBEDDING_MODEL", "clip-vit-b32"),
+                    os.environ.get("EARTHWATCH_EMBEDDING_REVISION", "v1"),
+                    int(os.environ.get("EARTHWATCH_EMBEDDING_DIM", "512")),
+                    os.environ.get("EARTHWATCH_EMBEDDING_PREPROCESSING", "center-crop-224"),
+                )
+                embedder = RemoteEmbedder(
+                    JsonService(embed_url, token=os.environ.get("EARTHWATCH_EMBEDDING_API_KEY") or None),
+                    space,
+                )
+                index = QdrantIndex(
+                    JsonService(qdrant_url, token=os.environ.get("EARTHWATCH_QDRANT_API_KEY") or None),
+                    os.environ.get("EARTHWATCH_QDRANT_COLLECTION", "tiles"),
+                    space,
+                )
+                catalog = catalog_workspaces.catalog if catalog_workspaces is not None else PostgisCatalog(os.environ.get("EARTHWATCH_POSTGRES_DSN"))
+                semantic = SemanticSearch(catalog, embedder, index)
+            application = create_app(data_dir=str(root / "system"), watch=False, tenancy=manager,
+                                     catalog_workspaces=catalog_workspaces, semantic=semantic)
+            uvicorn.run(
+                application,
+                host=os.environ.get("EARTHWATCH_HOST", "127.0.0.1"),
+                port=arguments.port,
+                proxy_headers=True,
+                forwarded_allow_ips=os.environ.get("EARTHWATCH_FORWARDED_ALLOW_IPS", "127.0.0.1"),
+            )
             return
         elif arguments.command == "train":
             from .learning import ModelRegistry, train_model
