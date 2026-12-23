@@ -30,16 +30,9 @@ charset-normalizer==3.5.1
     # via requests
 click==8.5.0
     # via
-    #   gitingest
     #   rasterio
     #   uvicorn
-colorama==0.4.6 ; sys_platform == 'win32'
-    # via loguru
 fastapi==0.141.1
-    # via vidra
-geoalchemy2==0.20.0
-    # via vidra
-gitingest==0.3.1
     # via vidra
 greenlet==3.5.6 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'
     # via sqlalchemy
@@ -50,9 +43,7 @@ h11==0.16.0
 httpcore==1.0.9
     # via httpx
 httpx==0.28.1
-    # via
-    #   gitingest
-    #   vidra
+    # via vidra
 idna==3.20
     # via
     #   anyio
@@ -62,20 +53,11 @@ jmespath==1.1.0
     # via
     #   boto3
     #   botocore
-loguru==0.7.3
-    # via gitingest
 numpy==2.5.3
     # via
     #   rasterio
     #   scipy
-    #   shapely
     #   vidra
-packaging==26.3
-    # via geoalchemy2
-pathspec==1.1.1
-    # via
-    #   gitingest
-    #   repo-ser
 pillow==12.3.0
     # via vidra
 psycopg==3.3.6
@@ -83,44 +65,25 @@ psycopg==3.3.6
 psycopg-binary==3.3.6 ; implementation_name != 'pypy'
     # via psycopg
 pydantic==2.13.5
-    # via
-    #   fastapi
-    #   gitingest
-    #   repo-ser
+    # via fastapi
 pydantic-core==2.46.5
     # via pydantic
 pyparsing==3.3.2
     # via rasterio
 python-dateutil==2.9.0.post0
     # via botocore
-python-dotenv==1.2.3
-    # via gitingest
 rasterio==1.5.1
     # via vidra
-regex==2026.9.10
-    # via tiktoken
-repo-ser==0.2.3
-    # via vidra
-requests==2.34.2
-    # via tiktoken
 s3transfer==0.19.2
     # via boto3
 scipy==1.18.1
     # via vidra
-shapely==2.1.2
-    # via vidra
 six==1.17.0
     # via python-dateutil
 sqlalchemy==2.0.54
-    # via
-    #   geoalchemy2
-    #   vidra
+    # via vidra
 starlette==1.6.0
-    # via
-    #   fastapi
-    #   gitingest
-tiktoken==0.14.0
-    # via gitingest
+    # via fastapi
 typing-extensions==4.16.0
     # via
     #   anyio
@@ -143,5 +106,3 @@ urllib3==2.8.0
     #   requests
 uvicorn==0.53.0
     # via vidra
-win32-setctime==1.2.0 ; sys_platform == 'win32'
-    # via loguru
