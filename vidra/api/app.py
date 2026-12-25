@@ -10,7 +10,7 @@ from ..composition import Store
 from ..services.shell.services import AnalystWorkspaces
 from ..web.assets import check_assets, router as web_router
 from .errors import install_errors
-from .routes import access, analyst, analyst_catalog, catalog, events, operations, providers, research
+from .routes import access, analyst, analyst_catalog, catalog, events, geo, operations, providers, research
 from .security import install_security
 
 
@@ -57,7 +57,7 @@ def create_app(data_dir=None, watch=True, *, settings=None, provider=None, stora
     application.state.provider = provider or EarthSearchProvider()
     install_security(application, settings)
     install_errors(application)
-    routers = [analyst_catalog.router, catalog.router, events.router, operations.router, providers.router, research.router, access.router, web_router]
+    routers = [analyst_catalog.router, catalog.router, events.router, geo.router, operations.router, providers.router, research.router, access.router, web_router]
     if settings.enable_demo_routes:
         routers.insert(0, analyst.router)
     for router in routers:

@@ -18,8 +18,9 @@ def capabilities(request: Request):
     implemented = ["prepared-grid-ingestion", "durable-queue", "temporal-verification", "event-history",
                    "evidence-graph", "review", "in-app-alerts", "binary-label-evaluation", "backup-restore",
                    "named-token-roles", "metadata-only-discovery", "temporal-queries", "integrity-reconciliation",
-                   "persistent-catalog-investigations"]
-    not_implemented = ["trained-ml", "vector-search", "multi-sensor-harmonization"]
+                   "persistent-catalog-investigations", "remoteclip-embeddings", "qdrant-vector-search",
+                   "multi-sensor-cog-ingestion", "multi-temporal-change-classifier"]
+    not_implemented = ["fine-tuned-change-segmentation"]
     if has_postgis:
         implemented.append("postgis")
     else:

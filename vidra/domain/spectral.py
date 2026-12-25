@@ -1,17 +1,24 @@
 import numpy as np
 
 
-def indices(arrays):
-    def ratio(positive, negative):
-        denominator = arrays[positive] + arrays[negative]
-        return np.divide(arrays[positive] - arrays[negative], denominator,
-                         out=np.zeros_like(denominator, dtype=float), where=denominator > 1e-8)
+def normalized_difference(positive: np.ndarray, negative: np.ndarray) -> np.ndarray:
+    """Canonical normalized difference index (pos - neg) / (pos + neg) with zero-division guard."""
+    pos = np.asarray(positive, dtype=np.float32)
+    neg = np.asarray(negative, dtype=np.float32)
+    denominator = pos + neg
+    return np.divide(pos - neg, denominator, out=np.zeros_like(denominator, dtype=np.float32), where=np.abs(denominator) > 1e-6)
 
+
+def indices(arrays):
     valid = arrays["valid_mask"].astype(bool).copy()
     for positive, negative in [("nir", "red"), ("swir", "nir"), ("green", "nir")]:
         valid &= arrays[positive] + arrays[negative] > 1e-8
-    return {"ndvi": ratio("nir", "red"), "ndbi": ratio("swir", "nir"),
-            "ndwi": ratio("green", "nir"), "valid": valid}
+    return {
+        "ndvi": normalized_difference(arrays["nir"], arrays["red"]),
+        "ndbi": normalized_difference(arrays["swir"], arrays["nir"]),
+        "ndwi": normalized_difference(arrays["green"], arrays["nir"]),
+        "valid": valid,
+    }
 
 
 def summarize(arrays):

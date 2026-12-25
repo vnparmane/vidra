@@ -48,3 +48,26 @@ def evaluate(payload):
     return {"dataset_id": payload.dataset_id, "declared_partition": payload.partition,
             "synthetic": payload.synthetic, "samples": len(payload.labels), "methods": methods,
             "metric_scope": "Binary supplied labels/predictions on non-abstained samples; partition independence not verified"}
+
+
+def compute_retrieval_metrics(relevances: list[int], total_relevant: int) -> dict[str, float]:
+    """Compute standard Precision@K, Recall@K, HitRate@K, MRR, and nDCG@10 for binary relevance judgments."""
+    import math
+
+    rel_5 = relevances[:5]
+    rel_10 = relevances[:10]
+    denom = max(1, total_relevant)
+    dcg = sum((2 ** r - 1) / math.log2(idx + 2) for idx, r in enumerate(rel_10))
+    ideal = sorted([1] * min(10, total_relevant) + [0] * max(0, 10 - total_relevant), reverse=True)[:10]
+    idcg = sum((2 ** r - 1) / math.log2(idx + 2) for idx, r in enumerate(ideal))
+    first_rel = next((idx + 1 for idx, r in enumerate(relevances) if r > 0), None)
+    return {
+        "precision_at_5": sum(rel_5) / 5.0,
+        "precision_at_10": sum(rel_10) / 10.0,
+        "recall_at_5": sum(rel_5) / denom if total_relevant > 0 else 0.0,
+        "recall_at_10": sum(rel_10) / denom if total_relevant > 0 else 0.0,
+        "hit_rate_at_5": 1.0 if any(r > 0 for r in rel_5) else 0.0,
+        "hit_rate_at_10": 1.0 if any(r > 0 for r in rel_10) else 0.0,
+        "mrr": (1.0 / first_rel) if first_rel else 0.0,
+        "ndcg_at_10": (dcg / idcg) if idcg > 0 else 0.0,
+    }
