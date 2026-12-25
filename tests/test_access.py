@@ -23,7 +23,9 @@ def headers(role):
 def test_public_capabilities_and_protected_data(protected):
     capabilities = protected.get('/api/capabilities').json()
     assert capabilities['auth_required'] is True
-    assert 'trained-ml' in capabilities['not_implemented']
+    assert 'remoteclip-embeddings' in capabilities['implemented']
+    assert 'qdrant-vector-search' in capabilities['implemented']
+    assert 'multi-sensor-cog-ingestion' in capabilities['implemented']
     assert protected.get('/').status_code == 200
     assert protected.get('/static/api.js').status_code == 200
     for path in ['/api/health', '/api/sites', '/api/events', '/api/queue', '/api/activity']:

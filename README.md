@@ -115,8 +115,8 @@ Default investigations still use the existing deterministic, uncalibrated events
   enforcement, authenticated image/download requests, and reviewer attribution.
 - **Evaluation:** confusion counts and binary precision/recall/F1/IoU/false-positive
   rate from supplied labels, with abstention coverage and undefined metrics.
-- **Discovery:** a bounded, injectable Sentinel-2 STAC metadata adapter. This does
-  not download or preprocess satellite rasters.
+- **Discovery:** Element 84 Earth Search v1 (`sentinel-2-c1-l2a`), Microsoft Planetary Computer (`landsat-c2-l2`, `sentinel-1-rtc`), optional CDSE fallback, and local GeoTIFF/Bhuvan staging (`python -m vidra.production stage-corpus`).
+- **Semantic Retrieval & Clustering:** RemoteCLIP (`chendelong/RemoteCLIP` ViT-B-32/ViT-L-14) optical embeddings + dedicated 32-dim SAR backscatter/texture embeddings stored in Qdrant (`vidra_tiles_optical_clip`, `vidra_tiles_sar`) with HDBSCAN/K-Means clustering and Rocchio feedback reranking.
 
 ## Modular layout
 
