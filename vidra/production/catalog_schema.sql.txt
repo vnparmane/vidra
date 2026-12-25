@@ -41,11 +41,68 @@ CREATE TABLE IF NOT EXISTS ew_catalog_outbox (
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,record_id), UNIQUE(tenant_id,aggregate_id,event_type,revision)
 );
+CREATE TABLE IF NOT EXISTS ew_raster_scenes (
+ scene_id text NOT NULL,
+ tenant_id text NOT NULL,
+ site_id text NOT NULL,
+ sensor text NOT NULL CHECK(sensor IN ('sentinel-2-l2a','sentinel-1-grd','landsat-c2-l2','bhuvan','generic-geotiff')),
+ modality text NOT NULL CHECK(modality IN ('optical','sar')),
+ acquired_at timestamptz NOT NULL,
+ crs text NOT NULL,
+ footprint geometry(Polygon,4326) NOT NULL,
+ cog_uri text NOT NULL,
+ band_map jsonb NOT NULL,
+ quality_mask_uri text,
+ cloud_fraction double precision,
+ usable_fraction double precision NOT NULL,
+ processing_level text NOT NULL,
+ source_url text NOT NULL,
+ license text NOT NULL,
+ sha256 text NOT NULL CHECK(sha256 ~ '^[a-f0-9]{64}$'),
+ synthetic boolean NOT NULL DEFAULT false,
+ ingested_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,scene_id)
+);
+CREATE INDEX IF NOT EXISTS ew_raster_scenes_geo ON ew_raster_scenes USING gist(footprint);
+CREATE INDEX IF NOT EXISTS ew_raster_scenes_time ON ew_raster_scenes(tenant_id,acquired_at DESC,scene_id);
+CREATE TABLE IF NOT EXISTS ew_scene_tiles (
+ tile_id text NOT NULL CHECK(tile_id ~ '^[a-f0-9]{64}$'),
+ scene_id text NOT NULL,
+ tenant_id text NOT NULL,
+ sensor text NOT NULL,
+ modality text NOT NULL CHECK(modality IN ('optical','sar')),
+ acquired_at timestamptz NOT NULL,
+ footprint geometry(Polygon,4326) NOT NULL,
+ pixel_window jsonb NOT NULL,
+ usable_fraction double precision NOT NULL,
+ embedding_model text,
+ embedding_version text,
+ qdrant_point_id text,
+ indexed_at timestamptz,
+ PRIMARY KEY(tenant_id,tile_id),
+ FOREIGN KEY(tenant_id,scene_id) REFERENCES ew_raster_scenes(tenant_id,scene_id)
+);
+CREATE INDEX IF NOT EXISTS ew_scene_tiles_geo ON ew_scene_tiles USING gist(footprint);
+CREATE INDEX IF NOT EXISTS ew_scene_tiles_scene ON ew_scene_tiles(tenant_id,scene_id);
+CREATE TABLE IF NOT EXISTS ew_analyst_feedback (
+ feedback_id text NOT NULL,
+ tenant_id text NOT NULL,
+ investigation_id text NOT NULL,
+ tile_id text,
+ change_id text,
+ decision text NOT NULL CHECK(decision IN ('confirm','reject','uncertain')),
+ actor text NOT NULL,
+ query_context jsonb NOT NULL DEFAULT '{}'::jsonb,
+ note text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,feedback_id)
+);
 DO $$
 DECLARE table_name text;
 BEGIN
  FOREACH table_name IN ARRAY ARRAY['ew_catalog_scopes','ew_catalog_assets','ew_catalog_observations',
-   'ew_catalog_investigations','ew_catalog_versions','ew_catalog_memberships','ew_catalog_outbox']
+   'ew_catalog_investigations','ew_catalog_versions','ew_catalog_memberships','ew_catalog_outbox',
+   'ew_raster_scenes','ew_scene_tiles','ew_analyst_feedback']
  LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);

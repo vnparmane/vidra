@@ -1,4 +1,5 @@
 import json
+from typing import Any
 from uuid import uuid4
 
 from ..domain.errors import Conflict, NotFound
@@ -128,3 +129,44 @@ class CatalogOutbox:
                                       (self.tenant, CONSUMER, site_id))
             return {"data_mode": "catalog", "projection": CONSUMER, "items": [document_from(row) for row in rows],
                     "notice": "Asynchronous metadata projection; inspect outbox status for lag. Saved selections remain pinned."}
+
+
+VECTOR_CONSUMER = "vector-v1"
+
+
+class VectorOutboxConsumer:
+    """Incremental outbox consumer (vector-v1) encoding tile_batch_ready events into Qdrant/local vector store."""
+
+    def __init__(self, raster_catalog, vector_store, embedder, *, tenant_id: str = "local"):
+        self.raster_catalog = raster_catalog
+        self.vector_store = vector_store
+        self.embedder = embedder
+        self.tenant_id = tenant_id
+
+    def process_pending(self) -> dict[str, Any]:
+        pending = self.raster_catalog.claim_pending_outbox(tenant_id=self.tenant_id)
+        if not pending:
+            return {"consumer_id": VECTOR_CONSUMER, "state": "idle", "indexed_tiles": 0}
+        total_indexed = 0
+        for item in pending:
+            tile_ids = item["payload"].get("tile_ids", [])
+            tiles = []
+            vectors = []
+            for tid in tile_ids:
+                tile = self.raster_catalog.get_tile(tid, tenant_id=self.tenant_id)
+                if tile is None:
+                    continue
+                vec = self.embedder.read_and_encode_tile(tile)
+                tiles.append(tile)
+                vectors.append(vec)
+            if tiles:
+                self.vector_store.upsert_tiles(tiles, vectors, tenant_id=self.tenant_id)
+            self.raster_catalog.mark_tiles_indexed(
+                item["record_id"],
+                [t["tile_id"] for t in tiles],
+                self.embedder.model_name,
+                self.embedder.backend,
+                tenant_id=self.tenant_id,
+            )
+            total_indexed += len(tiles)
+        return {"consumer_id": VECTOR_CONSUMER, "state": "complete", "indexed_tiles": total_indexed}

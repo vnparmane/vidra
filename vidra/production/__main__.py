@@ -30,6 +30,22 @@ def main():
     train.add_argument("--input", required=True)
     cog = commands.add_parser("ingest-cog")
     cog.add_argument("--config", required=True)
+    geotiff = commands.add_parser("ingest-geotiff")
+    geotiff.add_argument("--path", required=True)
+    geotiff.add_argument("--sensor", default="generic-geotiff")
+    geotiff.add_argument("--site-id", required=True)
+    geotiff.add_argument("--sidecar")
+    stage = commands.add_parser("stage-stac")
+    stage.add_argument("--bbox", required=True, help="west,south,east,north")
+    stage.add_argument("--start", required=True)
+    stage.add_argument("--end", required=True)
+    stage.add_argument("--collections", default="sentinel-2-c1-l2a,sentinel-1-grd,landsat-c2-l2")
+    stage.add_argument("--out", default="staging")
+    stage.add_argument("--metadata-only", action="store_true")
+    corpus = commands.add_parser("stage-corpus")
+    corpus.add_argument("--out", default="data/eval/imagery")
+    corpus.add_argument("--metadata-only", action="store_true")
+    corpus.add_argument("--limit", type=int, default=2)
     webhook = commands.add_parser("deliver-once")
     webhook.add_argument("--tenant", required=True)
     webhook.add_argument("--endpoint", required=True)
@@ -60,6 +76,72 @@ def main():
             print(json.dumps(result, indent=2))
             if arguments.strict and not result["optional_drivers_ready"]:
                 parser.exit(2)
+            return
+        if arguments.command == "ingest-geotiff":
+            from ..services.raster_catalog import RasterCatalogService
+            from .ingest import ingest_local_geotiff
+            rcat = RasterCatalogService(root / "geo_intelligence.db")
+            p = relative_path(arguments.path)
+            files = sorted(p.glob("*.tif")) if p.is_dir() else [p]
+            result = [
+                ingest_local_geotiff(rcat, f, site_id=arguments.site_id, sensor=arguments.sensor, sidecar_path=arguments.sidecar)
+                for f in files
+            ]
+            print(json.dumps(result, indent=2))
+            return
+        if arguments.command == "stage-corpus":
+            from pathlib import Path
+            from ..providers.earth_search import EarthSearchProvider
+            from ..providers.planetary_computer import PlanetaryComputerProvider
+
+            out_dir = Path(arguments.out)
+            es = EarthSearchProvider()
+            pc = PlanetaryComputerProvider()
+            corpus_spec = [
+                ("jewar_construction", [77.56, 28.09, 77.66, 28.18], 4, 2, 1, 20.0),
+                ("kaveri_water", [76.50, 12.38, 76.60, 12.48], 3, 2, 0, 20.0),
+                ("punjab_seasonal_control", [75.78, 30.86, 75.86, 30.94], 3, 0, 0, 20.0),
+                ("konkan_cloudy_control", [73.30, 17.50, 73.38, 17.58], 2, 0, 0, 95.0),
+                ("jaipur_stable_terrain", [75.78, 26.88, 75.86, 26.96], 2, 0, 0, 15.0),
+            ]
+            staged_all = {}
+            for name, bbox, s2_n, s1_n, ls_n, max_cld in corpus_spec:
+                aoi_dir = out_dir / name
+                s2 = es.stage_scenes(
+                    bbox, "2022-01-01T00:00:00Z", "2026-06-01T00:00:00Z", aoi_dir,
+                    collections=("sentinel-2-c1-l2a",), max_cloud=max_cld, limit_per_collection=s2_n,
+                    download_assets=not arguments.metadata_only,
+                )
+                s1 = []
+                if s1_n > 0:
+                    s1 = pc.stage_scenes(
+                        bbox, "2023-01-01T00:00:00Z", "2026-06-01T00:00:00Z", aoi_dir,
+                        collections=("sentinel-1-rtc",), limit_per_collection=s1_n,
+                        download_assets=not arguments.metadata_only,
+                    )
+                ls = []
+                if ls_n > 0:
+                    ls = pc.stage_scenes(
+                        bbox, "2022-01-01T00:00:00Z", "2025-12-31T00:00:00Z", aoi_dir,
+                        collections=("landsat-c2-l2",), max_cloud=20.0, limit_per_collection=ls_n,
+                        download_assets=not arguments.metadata_only,
+                    )
+                staged_all[name] = {"sentinel-2-c1-l2a": len(s2), "sentinel-1-rtc": len(s1), "landsat-c2-l2": len(ls)}
+            print(json.dumps(staged_all, indent=2))
+            return
+        if arguments.command == "stage-stac":
+            from ..providers.earth_search import EarthSearchProvider
+            bbox = [float(v) for v in arguments.bbox.split(",")]
+            cols = tuple(c.strip() for c in arguments.collections.split(",") if c.strip())
+            result = EarthSearchProvider().stage_scenes(
+                bbox,
+                arguments.start,
+                arguments.end,
+                root / arguments.out,
+                collections=cols,
+                download_assets=not arguments.metadata_only,
+            )
+            print(json.dumps(result, indent=2))
             return
         if arguments.command in {"analysis-once", "analysis-reproduce"}:
             if arguments.backend == "local":

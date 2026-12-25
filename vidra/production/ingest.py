@@ -287,3 +287,102 @@ def ingest_aoi(
     for candidate in candidates:
         results.append(ingest_candidate(store, site_id, candidate, preprocessor=preprocessor))
     return results
+
+
+def ingest_local_geotiff(
+    raster_catalog,
+    path: str | Path,
+    *,
+    site_id: str,
+    sensor: str = "generic-geotiff",
+    sidecar_path: str | Path | None = None,
+    band_map: dict[str, str] | None = None,
+    quality_mask_uri: str | None = None,
+    tile_size: int = 256,
+    min_usable_fraction: float = 0.20,
+    tenant_id: str = "local",
+) -> dict:
+    """Strict local-only GeoTIFF/COG ingestor: validates CRS, slices 256x256 tiles, filters <20% usable, and emits tile_batch_ready."""
+    import rasterio
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import Window
+    from ..providers.local_geotiff import inspect_local_geotiff
+    from ..services.raster_catalog import deterministic_tile_id
+
+    meta = inspect_local_geotiff(path, sensor=sensor, sidecar_path=sidecar_path)
+    west, south, east, north = meta["bounds_wgs84"]
+    scene_footprint = {
+        "type": "Polygon",
+        "coordinates": [[[west, south], [east, south], [east, north], [west, north], [west, south]]],
+    }
+
+    tiles: list[dict] = []
+    usable_fractions: list[float] = []
+
+    with rasterio.open(meta["cog_uri"]) as src:
+        qa_src = rasterio.open(quality_mask_uri) if quality_mask_uri and Path(quality_mask_uri).is_file() else None
+        try:
+            n_cols = max(1, (src.width + tile_size - 1) // tile_size)
+            n_rows = max(1, (src.height + tile_size - 1) // tile_size)
+            for row_idx in range(n_rows):
+                for col_idx in range(n_cols):
+                    col_off = col_idx * tile_size
+                    row_off = row_idx * tile_size
+                    w = min(tile_size, src.width - col_off)
+                    h = min(tile_size, src.height - row_off)
+                    if w < 16 or h < 16:
+                        continue
+                    win = Window(col_off, row_off, w, h)
+                    data = src.read(1, window=win)
+                    valid = np.isfinite(data)
+                    if src.nodata is not None:
+                        valid &= data != src.nodata
+                    else:
+                        valid &= data != 0
+                    if qa_src is not None and qa_src.width == src.width and qa_src.height == src.height:
+                        qa_data = qa_src.read(1, window=win)
+                        if sensor == "sentinel-2-l2a":
+                            valid &= np.isin(qa_data, [4, 5, 6, 7, 11])
+                    usable = float(valid.mean())
+                    usable_fractions.append(usable)
+                    if usable < min_usable_fraction:
+                        continue
+
+                    win_bounds = rasterio.windows.bounds(win, src.transform)
+                    tw, ts, te, tn = [round(float(v), 7) for v in transform_bounds(src.crs, "EPSG:4326", *win_bounds, densify_pts=11)]
+                    tiles.append({
+                        "tile_id": deterministic_tile_id(meta["scene_id"], col_idx, row_idx, tile_size),
+                        "bbox": [tw, ts, te, tn],
+                        "footprint": {
+                            "type": "Polygon",
+                            "coordinates": [[[tw, ts], [te, ts], [te, tn], [tw, tn], [tw, ts]]],
+                        },
+                        "pixel_window": {"col_off": col_off, "row_off": row_off, "width": w, "height": h, "tile_size": tile_size},
+                        "usable_fraction": round(usable, 4),
+                    })
+        finally:
+            if qa_src is not None:
+                qa_src.close()
+
+    scene_usable = float(np.mean(usable_fractions)) if usable_fractions else 0.0
+    scene_doc = {
+        "scene_id": meta["scene_id"],
+        "site_id": site_id,
+        "sensor": sensor,
+        "modality": meta["modality"],
+        "acquired_at": meta["acquired_at"],
+        "crs": meta["crs"],
+        "footprint": scene_footprint,
+        "bbox": meta["bounds_wgs84"],
+        "cog_uri": meta["cog_uri"],
+        "band_map": band_map or {"primary": meta["cog_uri"]},
+        "quality_mask_uri": quality_mask_uri,
+        "cloud_fraction": meta["cloud_fraction"],
+        "usable_fraction": round(scene_usable, 4),
+        "processing_level": meta["processing_level"],
+        "source_url": meta["source_url"],
+        "license": meta["license"],
+        "sha256": meta["sha256"],
+        "synthetic": meta["synthetic"],
+    }
+    return raster_catalog.put_scene_with_tiles(scene_doc, tiles, tenant_id=tenant_id)
