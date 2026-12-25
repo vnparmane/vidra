@@ -18,11 +18,7 @@ export function Sidebar() {
           <span className="px-3 py-1 text-[10px] text-outline tracking-wider uppercase font-semibold">Workflows</span>
           <Link href="/search" className={linkClass('/search')}>
             <Icon name="travel_explore" size={18} />
-            <span>Search & Discovery</span>
-          </Link>
-          <Link href="/review" className={linkClass('/review')}>
-            <Icon name="fact_check" size={18} />
-            <span>Review Queue</span>
+            <span>Intelligence Workspace</span>
           </Link>
         </div>
         <div className="flex flex-col gap-1">

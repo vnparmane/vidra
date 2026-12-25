@@ -1,6 +1,6 @@
 export const SESSION_COOKIE = 'ew_session';
 export const MAX_PROXY_BODY_BYTES = 4 * 1024 * 1024;
-export const PROXY_TIMEOUT_MS = 30_000;
+export const PROXY_TIMEOUT_MS = 120_000;
 
 export function getBackendUrl(): string {
   return (process.env.VIDRA_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
