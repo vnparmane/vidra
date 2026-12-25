@@ -18,7 +18,7 @@ backups/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
-
+docs/
 # Repository digest artifacts produced by gitingest / repo-ser
 digest.txt
 manifest.xml
